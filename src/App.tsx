@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
-import { HeaderBar } from "./components/HeaderBar";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { HeaderBar, type TopNavTab } from "./components/HeaderBar";
 import { ServerConnectModal } from "./components/ServerConnectModal";
-import { StudioSidebar } from "./components/StudioSidebar";
+import {
+  StudioSidebar,
+  type CharacterCardItem,
+} from "./components/StudioSidebar";
 import { VideoStage } from "./components/VideoStage";
 import { useScopeSession } from "./hooks/useScopeSession";
 import { normalizeBackendUrl } from "./lib/scopeApi";
@@ -12,6 +15,7 @@ import {
 } from "./types/scope";
 
 const STORAGE_KEY_BACKEND = "personalive_backend_url";
+const STORAGE_KEY_PROMPT = "personalive_saved_prompt";
 
 function getInitialBackendUrl(): string {
   const params = new URLSearchParams(window.location.search);
@@ -33,18 +37,35 @@ function getInitialBackendUrl(): string {
 }
 
 export function App() {
+  const [activeTab, setActiveTab] = useState<TopNavTab>("cam");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+
   const [backendUrl, setBackendUrl] = useState<string>(getInitialBackendUrl);
   const [serverModalOpen, setServerModalOpen] = useState<boolean>(false);
 
-  const [characterFile, setCharacterFile] = useState<File | null>(null);
-  const [characterPreviewUrl, setCharacterPreviewUrl] = useState<string | null>(
+  const [characters, setCharacters] = useState<CharacterCardItem[]>([]);
+  const [selectedCharacterId, setSelectedCharacterId] = useState<string | null>(
     null
   );
-  const [prompt, setPrompt] = useState<string>(DEFAULT_PROMPT);
+  const [prompt, setPrompt] = useState<string>(
+    () => window.localStorage.getItem(STORAGE_KEY_PROMPT) || DEFAULT_PROMPT
+  );
   const [settings, setSettings] = useState<StudioSettings>(
     DEFAULT_STUDIO_SETTINGS
   );
   const [toast, setToast] = useState<string | null>(null);
+
+  const charactersRef = useRef<CharacterCardItem[]>([]);
+  useEffect(() => {
+    charactersRef.current = characters;
+  }, [characters]);
+
+  // Revoke object URLs on unmount
+  useEffect(() => {
+    return () => {
+      charactersRef.current.forEach((c) => URL.revokeObjectURL(c.previewUrl));
+    };
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -55,54 +76,112 @@ export function App() {
 
   const session = useScopeSession(backendUrl);
 
-  // Clean up local Object URL for selected portrait
+  // Auto-open live webcam preview immediately on load (Delulu Standby viewfinder!)
+  const cameraBootedRef = useRef(false);
   useEffect(() => {
-    if (!characterFile) {
-      setCharacterPreviewUrl(null);
-      return;
+    if (cameraBootedRef.current) return;
+    cameraBootedRef.current = true;
+    void session.startCamera().catch(() => {
+      // Browser may require a click if permissions weren't granted yet; Turn On Camera button handles fallback
+    });
+  }, [session.startCamera]);
+
+  const selectedCharacter =
+    characters.find((c) => c.id === selectedCharacterId) ?? null;
+
+  const handleSaveBackendUrl = useCallback((nextUrl: string) => {
+    const cleaned = normalizeBackendUrl(nextUrl);
+    setBackendUrl(cleaned);
+    if (cleaned) {
+      window.localStorage.setItem(STORAGE_KEY_BACKEND, cleaned);
+    } else {
+      window.localStorage.removeItem(STORAGE_KEY_BACKEND);
     }
-    const objUrl = URL.createObjectURL(characterFile);
-    setCharacterPreviewUrl(objUrl);
-    return () => URL.revokeObjectURL(objUrl);
-  }, [characterFile]);
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("backend")) {
+      if (cleaned) url.searchParams.set("backend", cleaned);
+      else url.searchParams.delete("backend");
+      window.history.replaceState({}, "", url.toString());
+    }
+  }, []);
 
-  const handleSaveBackendUrl = useCallback(
-    (nextUrl: string) => {
-      const cleaned = normalizeBackendUrl(nextUrl);
-      setBackendUrl(cleaned);
-      if (cleaned) {
-        window.localStorage.setItem(STORAGE_KEY_BACKEND, cleaned);
-      } else {
-        window.localStorage.removeItem(STORAGE_KEY_BACKEND);
-      }
-      // Keep browser URL query clean or synced if ?backend= was already used
-      const url = new URL(window.location.href);
-      if (url.searchParams.has("backend")) {
-        if (cleaned) url.searchParams.set("backend", cleaned);
-        else url.searchParams.delete("backend");
-        window.history.replaceState({}, "", url.toString());
-      }
-    },
-    []
-  );
-
-  const handleSelectCharacterFile = useCallback(
-    async (file: File | null) => {
-      setCharacterFile(file);
-      if (file && session.phase === "live") {
+  const triggerCharacterActivation = useCallback(
+    async (item: CharacterCardItem) => {
+      // If already live -> swap immediately via WebRTC DataChannel
+      if (session.phase === "live") {
         try {
-          showToast("Uploading new character photo...");
-          const ok = await session.swapCharacterLive(file);
-          if (ok) showToast("Character updated live!");
+          showToast(`Swapping to ${item.name}...`);
+          const ok = await session.swapCharacterLive(item.file);
+          if (ok) showToast(`Active character: ${item.name}`);
         } catch (err) {
           showToast(
             err instanceof Error ? err.message : "Could not swap character"
           );
         }
+        return;
+      }
+
+      // If GPU is online & ready -> immediately launch AI transformation so
+      // your webcam shrinks to the lower third and the AI output takes the main stage!
+      if (
+        session.phase === "idle" &&
+        session.serverHealth.state === "online" &&
+        backendUrl
+      ) {
+        void session.startLive({
+          characterFile: item.file,
+          prompt,
+          settings,
+        });
       }
     },
-    [session, showToast]
+    [session, backendUrl, prompt, settings, showToast]
   );
+
+  const handleAddCharacterFiles = useCallback(
+    (incoming: FileList | File[]) => {
+      const imageFiles = Array.from(incoming).filter((f) =>
+        f.type.startsWith("image/")
+      );
+      if (imageFiles.length === 0) return;
+
+      const created: CharacterCardItem[] = imageFiles.map((file) => ({
+        id: crypto.randomUUID(),
+        name: file.name.replace(/\.[^/.]+$/, ""),
+        previewUrl: URL.createObjectURL(file),
+        file,
+      }));
+
+      setCharacters((prev) => [...created, ...prev]);
+      const first = created[0];
+      setSelectedCharacterId(first.id);
+      void triggerCharacterActivation(first);
+    },
+    [triggerCharacterActivation]
+  );
+
+  const handleSelectCharacter = useCallback(
+    (id: string) => {
+      setSelectedCharacterId(id);
+      const found = charactersRef.current.find((c) => c.id === id);
+      if (found) {
+        void triggerCharacterActivation(found);
+      }
+    },
+    [triggerCharacterActivation]
+  );
+
+  const handleRemoveCharacter = useCallback((id: string) => {
+    setCharacters((prev) => {
+      const target = prev.find((c) => c.id === id);
+      if (target) URL.revokeObjectURL(target.previewUrl);
+      const next = prev.filter((c) => c.id !== id);
+      setSelectedCharacterId((curr) =>
+        curr === id ? next[0]?.id ?? null : curr
+      );
+      return next;
+    });
+  }, []);
 
   const handleApplyPromptLive = useCallback(
     (overrideText?: string) => {
@@ -141,24 +220,61 @@ export function App() {
     }
   }, [session, showToast]);
 
-  const handleStartLive = useCallback(() => {
+  const handleExecute = useCallback(() => {
     void session.startLive({
-      characterFile,
+      characterFile: selectedCharacter?.file ?? null,
       prompt,
       settings,
     });
-  }, [session, characterFile, prompt, settings]);
+  }, [session, selectedCharacter, prompt, settings]);
+
+  const handleSaveBookmark = useCallback(() => {
+    window.localStorage.setItem(STORAGE_KEY_PROMPT, prompt);
+    showToast("Saved prompt as default");
+  }, [prompt, showToast]);
+
+  const handleTopTabChange = useCallback((tab: TopNavTab) => {
+    setActiveTab(tab);
+    if (tab === "settings") {
+      setServerModalOpen(true);
+      setActiveTab("cam");
+    }
+  }, []);
 
   return (
-    <div className="studio-backdrop flex min-h-screen flex-col">
+    <div className="flex min-h-screen flex-col bg-[#0E0E11] text-zinc-100">
       <HeaderBar
+        activeTab={activeTab}
+        onChangeTab={handleTopTabChange}
         backendUrl={backendUrl}
         serverHealth={session.serverHealth}
         isLive={session.phase === "live"}
         onOpenServerModal={() => setServerModalOpen(true)}
       />
 
-      <main className="mx-auto flex w-full max-w-[1600px] flex-1 flex-col gap-4 p-4 lg:h-[calc(100vh-3.5rem)] lg:flex-row lg:overflow-hidden lg:p-5">
+      {/* Exact Delulu 2-Column Studio Layout: Left Controls/Faces + Right Hero Viewfinder */}
+      <main className="flex flex-1 flex-col lg:h-[calc(100vh-3.5rem)] lg:flex-row lg:overflow-hidden">
+        <StudioSidebar
+          collapsed={sidebarCollapsed}
+          phase={session.phase}
+          serverHealth={session.serverHealth}
+          characters={characters}
+          selectedCharacterId={selectedCharacterId}
+          prompt={prompt}
+          settings={settings}
+          onAddCharacterFiles={handleAddCharacterFiles}
+          onSelectCharacter={handleSelectCharacter}
+          onRemoveCharacter={handleRemoveCharacter}
+          onPromptChange={setPrompt}
+          onSettingsChange={handleSettingsChange}
+          onExecute={handleExecute}
+          onStopLive={session.stopLive}
+          onApplyPromptLive={handleApplyPromptLive}
+          onResetCache={handleResetCache}
+          onSavePromptBookmark={handleSaveBookmark}
+          onOpenServerModal={() => setServerModalOpen(true)}
+        />
+
         <VideoStage
           phase={session.phase}
           statusMessage={session.statusMessage}
@@ -167,42 +283,25 @@ export function App() {
           localStream={session.localStream}
           remoteStream={session.remoteStream}
           cameraError={session.cameraError}
-          characterPreviewUrl={characterPreviewUrl}
+          cameraDevices={session.cameraDevices}
+          selectedCameraId={session.selectedCameraId}
+          settings={settings}
           telemetry={session.telemetry}
           isPaused={session.isPaused}
           isRecording={session.isRecording}
           recordingSeconds={session.recordingSeconds}
-          onStartCameraPreview={() => {
-            void session.startCamera().catch(() => {});
+          sidebarCollapsed={sidebarCollapsed}
+          onToggleSidebar={() => setSidebarCollapsed((v) => !v)}
+          onStartCamera={(id) => {
+            void session.startCamera(id).catch(() => {});
           }}
+          onChangeResolution={(size) =>
+            handleSettingsChange({ width: size, height: size })
+          }
           onTogglePause={session.togglePause}
           onResetCache={handleResetCache}
           onToggleRecording={session.toggleRecording}
           onSnapshotSaved={() => showToast("Snapshot saved as PNG")}
-        />
-
-        <StudioSidebar
-          phase={session.phase}
-          serverHealth={session.serverHealth}
-          characterFile={characterFile}
-          characterPreviewUrl={characterPreviewUrl}
-          prompt={prompt}
-          settings={settings}
-          cameraDevices={session.cameraDevices}
-          selectedCameraId={session.selectedCameraId}
-          onSelectCharacterFile={(f) => {
-            void handleSelectCharacterFile(f);
-          }}
-          onPromptChange={setPrompt}
-          onApplyPromptLive={handleApplyPromptLive}
-          onSettingsChange={handleSettingsChange}
-          onCameraChange={(id) => {
-            void session.startCamera(id).catch(() => {});
-          }}
-          onStartLive={handleStartLive}
-          onStopLive={session.stopLive}
-          onResetCache={handleResetCache}
-          onOpenServerModal={() => setServerModalOpen(true)}
         />
       </main>
 
@@ -215,9 +314,8 @@ export function App() {
         onTestUrl={session.refreshServerHealth}
       />
 
-      {/* Subtle floating toast */}
       {toast && (
-        <div className="pointer-events-none fixed bottom-5 right-5 z-50 rounded-xl border border-white/15 bg-[#161923]/95 px-4 py-2.5 text-xs font-medium text-zinc-100 shadow-2xl backdrop-blur-md">
+        <div className="pointer-events-none fixed bottom-5 right-5 z-50 rounded-xl border border-[#F472D0]/40 bg-[#18181F]/95 px-4 py-2.5 text-xs font-semibold text-white shadow-2xl backdrop-blur-md">
           {toast}
         </div>
       )}

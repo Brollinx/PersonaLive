@@ -1,9 +1,9 @@
 import {
   Camera,
-  CameraOff,
+  ChevronLeft,
+  ChevronRight,
   Circle,
-  Eye,
-  EyeOff,
+  Columns2,
   FlipHorizontal2,
   Loader2,
   Maximize2,
@@ -12,13 +12,12 @@ import {
   Play,
   RotateCcw,
   Shield,
-  Sparkles,
   Square,
-  Video,
+  VideoOff,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { SessionTelemetry } from "../hooks/useScopeSession";
-import type { SessionPhase } from "../types/scope";
+import type { SessionPhase, StudioSettings } from "../types/scope";
 
 interface VideoStageProps {
   phase: SessionPhase;
@@ -28,12 +27,17 @@ interface VideoStageProps {
   localStream: MediaStream | null;
   remoteStream: MediaStream | null;
   cameraError: string | null;
-  characterPreviewUrl: string | null;
+  cameraDevices: MediaDeviceInfo[];
+  selectedCameraId: string;
+  settings: StudioSettings;
   telemetry: SessionTelemetry;
   isPaused: boolean;
   isRecording: boolean;
   recordingSeconds: number;
-  onStartCameraPreview: () => void;
+  sidebarCollapsed: boolean;
+  onToggleSidebar: () => void;
+  onStartCamera: (deviceId?: string) => void;
+  onChangeResolution: (size: number) => void;
   onTogglePause: () => void;
   onResetCache: () => void;
   onToggleRecording: () => void;
@@ -56,24 +60,31 @@ export function VideoStage({
   localStream,
   remoteStream,
   cameraError,
-  characterPreviewUrl,
+  cameraDevices,
+  selectedCameraId,
+  settings,
   telemetry,
   isPaused,
   isRecording,
   recordingSeconds,
-  onStartCameraPreview,
+  sidebarCollapsed,
+  onToggleSidebar,
+  onStartCamera,
+  onChangeResolution,
   onTogglePause,
   onResetCache,
   onToggleRecording,
   onSnapshotSaved,
 }: VideoStageProps) {
-  const stageRef = useRef<HTMLDivElement | null>(null);
+  const frameRef = useRef<HTMLDivElement | null>(null);
+  const mainLocalVideoRef = useRef<HTMLVideoElement | null>(null);
+  const pipLocalVideoRef = useRef<HTMLVideoElement | null>(null);
+  const splitLocalVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
-  const localVideoRef = useRef<HTMLVideoElement | null>(null);
-  const idleLocalVideoRef = useRef<HTMLVideoElement | null>(null);
 
-  const [showPip, setShowPip] = useState(true);
   const [mirrorCam, setMirrorCam] = useState(true);
+  const [splitCompare, setSplitCompare] = useState(false);
+  const [showLowerThirdCam, setShowLowerThirdCam] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   const isBusy =
@@ -83,7 +94,10 @@ export function VideoStage({
     phase === "loading-pipeline" ||
     phase === "connecting-webrtc";
 
-  const isLive = phase === "live" && Boolean(remoteStream);
+  // Once live OR busy starting up with AI output ready, the big stage switches to AI Output
+  // and the user's real webcam moves neatly into the lower-third box!
+  const showAiAsMain = phase === "live" && Boolean(remoteStream);
+  const showLowerThird = (showAiAsMain || isBusy) && Boolean(localStream);
 
   // Bind remote AI stream
   useEffect(() => {
@@ -97,36 +111,39 @@ export function VideoStage({
     }
   }, [remoteStream]);
 
-  // Bind local PiP & idle camera preview
+  // Bind local webcam stream to whichever viewport is currently visible
   useEffect(() => {
-    if (localVideoRef.current) {
-      localVideoRef.current.srcObject = localStream;
-      if (localStream) localVideoRef.current.play().catch(() => {});
+    if (mainLocalVideoRef.current) {
+      mainLocalVideoRef.current.srcObject = localStream;
+      if (localStream) mainLocalVideoRef.current.play().catch(() => {});
     }
-    if (idleLocalVideoRef.current) {
-      idleLocalVideoRef.current.srcObject = localStream;
-      if (localStream) idleLocalVideoRef.current.play().catch(() => {});
+    if (pipLocalVideoRef.current) {
+      pipLocalVideoRef.current.srcObject = localStream;
+      if (localStream) pipLocalVideoRef.current.play().catch(() => {});
     }
-  }, [localStream, isLive, showPip]);
+    if (splitLocalVideoRef.current) {
+      splitLocalVideoRef.current.srcObject = localStream;
+      if (localStream) splitLocalVideoRef.current.play().catch(() => {});
+    }
+  }, [localStream, showAiAsMain, showLowerThird, showLowerThirdCam, splitCompare]);
 
-  // Sync fullscreen state
   useEffect(() => {
-    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
-    document.addEventListener("fullscreenchange", onFsChange);
-    return () => document.removeEventListener("fullscreenchange", onFsChange);
+    const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener("fullscreenchange", onFs);
+    return () => document.removeEventListener("fullscreenchange", onFs);
   }, []);
 
-  const handleToggleFullscreen = async () => {
-    if (!stageRef.current) return;
+  const handleFullscreen = async () => {
+    if (!frameRef.current) return;
     if (!document.fullscreenElement) {
-      await stageRef.current.requestFullscreen().catch(() => {});
+      await frameRef.current.requestFullscreen().catch(() => {});
     } else {
       await document.exitFullscreen().catch(() => {});
     }
   };
 
   const handleSnapshot = () => {
-    const video = remoteVideoRef.current;
+    const video = showAiAsMain ? remoteVideoRef.current : mainLocalVideoRef.current;
     if (!video || !video.videoWidth || !video.videoHeight) return;
     const canvas = document.createElement("canvas");
     canvas.width = video.videoWidth;
@@ -135,294 +152,377 @@ export function VideoStage({
     if (!ctx) return;
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
     const link = document.createElement("a");
-    link.download = `personalive-snap-${Date.now()}.png`;
+    link.download = `personalive-${Date.now()}.png`;
     link.href = canvas.toDataURL("image/png");
     link.click();
     onSnapshotSaved();
   };
 
   return (
-    <div
-      ref={stageRef}
-      className="relative flex min-h-[420px] flex-1 flex-col overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0D0F16] shadow-2xl lg:min-h-0"
-    >
-      {/* AI Output Video (shown when live) */}
-      <video
-        ref={remoteVideoRef}
-        autoPlay
-        playsInline
-        muted
-        className={`h-full w-full bg-black object-contain transition-opacity duration-300 ${
-          isLive ? "opacity-100" : "pointer-events-none absolute inset-0 opacity-0"
-        }`}
-      />
+    <section className="relative flex min-h-[420px] flex-1 flex-col items-center justify-between gap-3 bg-[#0E0E11] px-4 py-4 sm:px-6">
+      {/* Sidebar Collapse Toggle Handle */}
+      <button
+        type="button"
+        onClick={onToggleSidebar}
+        className="absolute left-2 top-5 z-20 hidden h-8 w-8 items-center justify-center rounded-full border border-white/10 bg-[#18181F] text-zinc-400 transition hover:border-[#F472D0]/50 hover:text-white lg:flex"
+        title={sidebarCollapsed ? "Show control panel" : "Hide control panel"}
+      >
+        {sidebarCollapsed ? (
+          <ChevronRight className="h-4 w-4" />
+        ) : (
+          <ChevronLeft className="h-4 w-4" />
+        )}
+      </button>
 
-      {/* Idle / Preview State (before AI stream starts) */}
-      {!isLive && (
-        <div className="relative flex h-full w-full flex-1 flex-col items-center justify-center p-6">
-          {/* Subtle live self-camera backdrop if camera is already active */}
-          {localStream && (
+      {/* HERO VIEWFINDER FRAME (Delulu-style crisp rounded video monitor with pink brackets) */}
+      <div
+        ref={frameRef}
+        className="relative flex w-full max-w-[1040px] flex-1 items-center justify-center overflow-hidden rounded-2xl border border-white/10 bg-[#070709] shadow-2xl"
+      >
+        {/* Pink Viewfinder Corner Brackets */}
+        <span className="pointer-events-none absolute left-3 top-3 z-20 h-6 w-6 rounded-tl-md border-l-2 border-t-2 border-[#F472D0]/85" />
+        <span className="pointer-events-none absolute right-3 top-3 z-20 h-6 w-6 rounded-tr-md border-r-2 border-t-2 border-[#F472D0]/85" />
+        <span className="pointer-events-none absolute bottom-3 left-3 z-20 h-6 w-6 rounded-bl-md border-b-2 border-l-2 border-[#F472D0]/85" />
+        <span className="pointer-events-none absolute bottom-3 right-3 z-20 h-6 w-6 rounded-br-md border-b-2 border-r-2 border-[#F472D0]/85" />
+
+        {/* === MAIN VIDEO LAYER === */}
+        {/* 1) AI Generated Output (takes over the BIG main window immediately when Live!) */}
+        <video
+          ref={remoteVideoRef}
+          autoPlay
+          playsInline
+          muted
+          className={`h-full w-full bg-black object-contain transition-opacity duration-300 ${
+            showAiAsMain && !splitCompare
+              ? "opacity-100"
+              : "pointer-events-none absolute inset-0 opacity-0"
+          }`}
+        />
+
+        {/* 1b) Optional Side-by-Side Split Compare (Input vs AI Output) when toggled */}
+        {showAiAsMain && splitCompare && (
+          <div className="grid h-full w-full grid-cols-2 bg-black">
+            <div className="relative h-full w-full overflow-hidden border-r border-[#F472D0]/50">
+              <video
+                ref={splitLocalVideoRef}
+                autoPlay
+                playsInline
+                muted
+                className={`h-full w-full object-cover ${
+                  mirrorCam ? "-scale-x-100" : ""
+                }`}
+              />
+              <span className="absolute bottom-3 left-3 rounded-full bg-black/75 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-zinc-200">
+                Original Cam
+              </span>
+            </div>
+            <div className="relative h-full w-full overflow-hidden">
+              <video
+                autoPlay
+                playsInline
+                muted
+                ref={(el) => {
+                  if (el && remoteStream) {
+                    el.srcObject = remoteStream;
+                    el.play().catch(() => {});
+                  }
+                }}
+                className="h-full w-full object-contain"
+              />
+              <span className="absolute bottom-3 right-3 rounded-full bg-[#F472D0] px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-[#0E0E11]">
+                AI Output
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* 2) STANDBY Mode: Crystal-clear full-size webcam with ZERO blur & ZERO text overlay! */}
+        {!showAiAsMain && (
+          <>
+            {localStream ? (
+              <video
+                ref={mainLocalVideoRef}
+                autoPlay
+                playsInline
+                muted
+                className={`h-full w-full object-cover transition-opacity duration-300 ${
+                  mirrorCam ? "-scale-x-100" : ""
+                } ${isBusy ? "opacity-30" : "opacity-100"}`}
+              />
+            ) : (
+              <div className="flex flex-col items-center justify-center gap-3 p-6 text-center">
+                <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-white/10 bg-[#18181F] text-zinc-400">
+                  {cameraError ? (
+                    <VideoOff className="h-6 w-6 text-rose-400" />
+                  ) : (
+                    <Camera className="h-6 w-6 text-[#F472D0]" />
+                  )}
+                </div>
+                <p className="text-sm font-medium text-zinc-200">
+                  {cameraError ? "Camera permission blocked" : "Enable your webcam"}
+                </p>
+                {cameraError && (
+                  <p className="max-w-xs text-xs text-rose-300/90">{cameraError}</p>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onStartCamera()}
+                  className="rounded-full bg-[#F472D0] px-4 py-2 text-xs font-bold uppercase tracking-wider text-[#0E0E11] transition hover:brightness-110"
+                >
+                  Turn On Camera
+                </button>
+              </div>
+            )}
+          </>
+        )}
+
+        {/* === LOWER-THIRD SELF-CAMERA WINDOW ===
+            Immediately when Execute starts or AI Output is Live, your real webcam shrinks
+            into this crisp lower-third window inside the same viewfinder while the AI video
+            takes over the major screen! */}
+        {showLowerThird && showLowerThirdCam && !splitCompare && (
+          <div className="absolute bottom-5 left-5 z-30 aspect-video w-40 overflow-hidden rounded-xl border-2 border-[#F472D0]/75 bg-black shadow-2xl sm:w-52">
             <video
-              ref={idleLocalVideoRef}
+              ref={pipLocalVideoRef}
               autoPlay
               playsInline
               muted
-              className={`absolute inset-0 h-full w-full object-cover opacity-35 blur-[2px] ${
+              className={`h-full w-full object-cover ${
                 mirrorCam ? "-scale-x-100" : ""
               }`}
             />
-          )}
+            <span className="absolute left-2 top-2 rounded-full bg-black/75 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-zinc-200">
+              YOU · INPUT
+            </span>
+          </div>
+        )}
 
-          {/* Subtle dark vignette */}
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#090A0F] via-[#090A0F]/45 to-[#090A0F]/65" />
-
-          {/* Center status card */}
-          {isBusy ? (
-            <div className="relative z-10 w-full max-w-md rounded-2xl border border-white/10 bg-[#11131A]/90 p-6 text-center shadow-2xl backdrop-blur-xl">
-              <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-500/15 text-amber-400 ring-1 ring-amber-500/30">
-                <Loader2 className="h-6 w-6 animate-spin" />
-              </div>
-              <h3 className="font-display text-base font-semibold text-white">
-                Preparing Your AI Character
-              </h3>
-              <p className="mt-1.5 text-xs text-zinc-300">{statusMessage}</p>
-
-              {progressPercent !== null && (
-                <div className="mt-4">
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
-                    <div
-                      className="h-full rounded-full bg-gradient-to-r from-amber-500 to-orange-500 transition-all duration-300"
-                      style={{ width: `${progressPercent}%` }}
-                    />
-                  </div>
-                  <p className="mt-1.5 text-[11px] tabular-nums text-zinc-400">
-                    {progressPercent}% downloaded
-                  </p>
-                </div>
+        {/* === TOP-LEFT STATUS PILL (Delulu STANDBY / LOADING / LIVE pill) === */}
+        <div className="absolute left-6 top-6 z-30 flex flex-wrap items-center gap-2">
+          {showAiAsMain ? (
+            <>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-black/80 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-white ring-1 ring-white/15 backdrop-blur-md">
+                <span className="h-2 w-2 animate-pulse rounded-full bg-rose-500" />
+                {isPaused ? "PAUSED" : "LIVE AI"}
+              </span>
+              {telemetry.fps !== null && (
+                <span className="rounded-full bg-black/75 px-2.5 py-1 text-[11px] font-semibold tabular-nums text-zinc-200 ring-1 ring-white/10 backdrop-blur-md">
+                  {telemetry.fps} FPS
+                </span>
               )}
-
-              <p className="mt-4 text-[11px] text-zinc-500">
-                First run downloads &amp; warms up models on the GPU. Subsequent
-                starts connect in seconds.
-              </p>
-            </div>
+              <span className="inline-flex items-center gap-1 rounded-full bg-black/75 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 ring-1 ring-white/10 backdrop-blur-md">
+                <Shield className="h-3 w-3" />
+                {telemetry.transportMode}
+              </span>
+            </>
+          ) : isBusy ? (
+            <span className="inline-flex items-center gap-2 rounded-full bg-black/85 px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-wider text-[#F472D0] ring-1 ring-[#F472D0]/40 backdrop-blur-md">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              {statusMessage || "STARTING AI..."}
+            </span>
           ) : (
-            <div className="relative z-10 flex max-w-md flex-col items-center text-center">
-              {/* Visual Character + Camera preview badge */}
-              <div className="mb-5 flex items-center gap-3">
-                <div className="flex h-16 w-16 items-center justify-center overflow-hidden rounded-2xl border border-white/15 bg-white/[0.04] shadow-lg">
-                  {localStream ? (
-                    <Video className="h-6 w-6 text-emerald-400" />
-                  ) : (
-                    <Camera className="h-6 w-6 text-zinc-400" />
-                  )}
-                </div>
-                <div className="flex h-7 w-7 items-center justify-center rounded-full bg-amber-500/20 text-amber-400 ring-1 ring-amber-500/30">
-                  <Sparkles className="h-3.5 w-3.5" />
-                </div>
-                <div className="flex h-16 w-16 items-center justify-center overflow-hidden rounded-2xl border border-white/15 bg-white/[0.04] shadow-lg">
-                  {characterPreviewUrl ? (
-                    <img
-                      src={characterPreviewUrl}
-                      alt="Selected character"
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
-                    <span className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">
-                      Face
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              <h2 className="font-display text-xl font-semibold tracking-tight text-white sm:text-2xl">
-                Ready for Live AI Transformation
-              </h2>
-              <p className="mt-2 text-xs leading-relaxed text-zinc-400 sm:text-sm">
-                Upload a character portrait on the right, allow your webcam, and
-                press <span className="font-medium text-amber-300">Go Live</span>{" "}
-                — your real-time movements will drive the character directly here.
-              </p>
-
-              {!localStream && (
-                <button
-                  type="button"
-                  onClick={onStartCameraPreview}
-                  className="mt-5 inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/[0.06] px-4 py-2 text-xs font-medium text-zinc-200 transition hover:border-white/25 hover:bg-white/[0.12]"
-                >
-                  <Camera className="h-3.5 w-3.5 text-amber-400" />
-                  Preview My Camera First
-                </button>
-              )}
-
-              {(errorMessage || cameraError) && (
-                <div className="mt-5 w-full rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-left text-xs text-rose-200">
-                  <p className="font-semibold text-rose-100">Connection Notice</p>
-                  <p className="mt-0.5 text-rose-200/85">
-                    {errorMessage || cameraError}
-                  </p>
-                </div>
-              )}
-            </div>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-black/80 px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-wider text-zinc-200 ring-1 ring-white/15 backdrop-blur-md">
+              <span className="h-2 w-2 rounded-full bg-zinc-400" />
+              STANDBY
+            </span>
           )}
-        </div>
-      )}
-
-      {/* Top-left Live Telemetry Pills */}
-      {isLive && (
-        <div className="pointer-events-none absolute left-4 top-4 z-20 flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/30 bg-black/65 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-rose-300 backdrop-blur-md">
-            <span className="h-2 w-2 animate-pulse rounded-full bg-rose-500" />
-            {isPaused ? "Paused" : "Live"}
-          </div>
-
-          {telemetry.fps !== null && (
-            <div className="rounded-full border border-white/10 bg-black/65 px-2.5 py-1 text-[11px] font-medium tabular-nums text-zinc-200 backdrop-blur-md">
-              {telemetry.fps} FPS
-            </div>
-          )}
-
-          <div className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-black/65 px-2.5 py-1 text-[11px] font-medium text-emerald-300 backdrop-blur-md">
-            <Shield className="h-3 w-3" />
-            {telemetry.transportMode}
-          </div>
 
           {isRecording && (
-            <div className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/40 bg-rose-600/80 px-2.5 py-1 text-[11px] font-semibold tabular-nums text-white backdrop-blur-md">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-600 px-3 py-1 text-[11px] font-bold tabular-nums text-white shadow-lg">
               <Circle className="h-2.5 w-2.5 fill-white" />
               REC {formatDuration(recordingSeconds)}
-            </div>
+            </span>
           )}
         </div>
-      )}
 
-      {/* Picture-in-Picture Local Webcam Preview */}
-      {isLive && showPip && localStream && (
-        <div className="absolute bottom-20 right-4 z-20 h-28 w-36 overflow-hidden rounded-xl border border-white/20 bg-black shadow-2xl sm:h-32 sm:w-44">
-          <video
-            ref={localVideoRef}
-            autoPlay
-            playsInline
-            muted
-            className={`h-full w-full object-cover ${
-              mirrorCam ? "-scale-x-100" : ""
-            }`}
-          />
-          <span className="absolute bottom-1.5 left-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-zinc-300">
-            You
-          </span>
+        {/* === TOP-RIGHT BADGE (Delulu Yellow Mode Pill) === */}
+        <div className="absolute right-6 top-6 z-30 flex items-center gap-2">
+          {showAiAsMain && (
+            <button
+              type="button"
+              onClick={onResetCache}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#FACC15] px-3.5 py-1.5 text-[11px] font-extrabold uppercase tracking-wider text-black shadow-lg transition hover:brightness-105"
+              title="Reset AI temporal cache to clear drift"
+            >
+              <RotateCcw className="h-3.5 w-3.5 stroke-[2.5]" />
+              RESET CACHE
+            </button>
+          )}
         </div>
-      )}
 
-      {/* Bottom Floating Studio Toolbar (when live) */}
-      {isLive && (
-        <div className="absolute bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-2xl border border-white/15 bg-[#11131A]/85 p-1.5 shadow-2xl backdrop-blur-xl">
-          <button
-            type="button"
-            onClick={onTogglePause}
-            className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/10"
-            title={isPaused ? "Resume stream" : "Pause stream"}
+        {/* === CLEAN PROGRESS OVERLAY WHILE WARMING UP / DOWNLOADING === */}
+        {isBusy && (
+          <div className="absolute inset-x-0 bottom-6 z-20 mx-auto flex w-full max-w-md flex-col items-center px-4">
+            <div className="w-full rounded-xl border border-white/15 bg-black/80 px-4 py-3 backdrop-blur-xl">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-zinc-100">{statusMessage}</span>
+                {progressPercent !== null && (
+                  <span className="font-mono font-bold text-[#F472D0]">
+                    {progressPercent}%
+                  </span>
+                )}
+              </div>
+              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                <div
+                  className={`h-full rounded-full bg-[#F472D0] transition-all duration-300 ${
+                    progressPercent === null ? "w-2/3 animate-pulse" : ""
+                  }`}
+                  style={
+                    progressPercent !== null
+                      ? { width: `${progressPercent}%` }
+                      : undefined
+                  }
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* === COMPACT ERROR BANNER (non-intrusive bottom toast inside frame) === */}
+        {errorMessage && !isBusy && !showAiAsMain && (
+          <div className="absolute bottom-5 left-1/2 z-30 w-[90%] max-w-md -translate-x-1/2 rounded-xl border border-rose-500/40 bg-black/85 px-4 py-2.5 text-center text-xs text-rose-200 backdrop-blur-md">
+            {errorMessage}
+          </div>
+        )}
+      </div>
+
+      {/* === BOTTOM CONTROL PILL DOCK (Exact Delulu bottom bar style!) === */}
+      <div className="flex flex-wrap items-center justify-center gap-2 rounded-2xl border border-white/10 bg-[#15151B] px-3 py-2 shadow-xl">
+        {/* Resolution pill */}
+        <select
+          value={settings.width}
+          onChange={(e) => onChangeResolution(Number(e.target.value))}
+          className="rounded-xl border border-white/10 bg-[#0E0E11] px-3 py-1.5 text-xs font-bold uppercase tracking-wide text-zinc-200 outline-none focus:border-[#F472D0]"
+          title="AI Output Resolution"
+        >
+          <option value={448}>448P · FAST</option>
+          <option value={512}>512P · SHARP</option>
+        </select>
+
+        <span className="hidden h-5 w-px bg-white/10 sm:block" />
+
+        {/* Webcam selector pill */}
+        <div className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#0E0E11] px-2.5 py-1.5">
+          <Camera className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+          <select
+            value={selectedCameraId}
+            onChange={(e) => onStartCamera(e.target.value)}
+            className="max-w-[165px] truncate bg-transparent text-xs font-semibold uppercase text-zinc-200 outline-none"
+            title="Select Webcam Input"
           >
-            {isPaused ? (
-              <Play className="h-3.5 w-3.5 text-emerald-400" />
+            {cameraDevices.length === 0 ? (
+              <option value="">DEFAULT WEBCAM</option>
             ) : (
-              <Pause className="h-3.5 w-3.5" />
+              cameraDevices.map((d, i) => (
+                <option key={d.deviceId} value={d.deviceId} className="bg-[#0E0E11]">
+                  {d.label || `CAMERA ${i + 1}`}
+                </option>
+              ))
             )}
-            <span className="hidden sm:inline">
-              {isPaused ? "Resume" : "Pause"}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onResetCache}
-            className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/10"
-            title="Reset AI temporal cache to clear visual drift"
-          >
-            <RotateCcw className="h-3.5 w-3.5 text-amber-400" />
-            <span className="hidden sm:inline">Reset Cache</span>
-          </button>
-
-          <div className="mx-0.5 h-5 w-px bg-white/10" />
-
-          <button
-            type="button"
-            onClick={handleSnapshot}
-            className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/10"
-            title="Save PNG snapshot"
-          >
-            <Camera className="h-3.5 w-3.5" />
-            <span className="hidden md:inline">Snapshot</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onToggleRecording}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium transition ${
-              isRecording
-                ? "bg-rose-500/20 text-rose-300 hover:bg-rose-500/30"
-                : "text-zinc-200 hover:bg-white/10"
-            }`}
-            title={isRecording ? "Stop & download recording" : "Record video"}
-          >
-            {isRecording ? (
-              <Square className="h-3.5 w-3.5 fill-rose-400 text-rose-400" />
-            ) : (
-              <Circle className="h-3.5 w-3.5 text-rose-400" />
-            )}
-            <span className="hidden md:inline">
-              {isRecording ? "Stop Rec" : "Record"}
-            </span>
-          </button>
-
-          <div className="mx-0.5 h-5 w-px bg-white/10" />
-
-          <button
-            type="button"
-            onClick={() => setShowPip((v) => !v)}
-            className="rounded-xl p-2 text-zinc-300 transition hover:bg-white/10 hover:text-white"
-            title={showPip ? "Hide self camera" : "Show self camera"}
-          >
-            {showPip ? (
-              <Eye className="h-3.5 w-3.5" />
-            ) : (
-              <EyeOff className="h-3.5 w-3.5 text-zinc-500" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setMirrorCam((v) => !v)}
-            className={`rounded-xl p-2 transition hover:bg-white/10 ${
-              mirrorCam ? "text-amber-300" : "text-zinc-400"
-            }`}
-            title="Mirror self camera preview"
-          >
-            <FlipHorizontal2 className="h-3.5 w-3.5" />
-          </button>
-
-          <button
-            type="button"
-            onClick={handleToggleFullscreen}
-            className="rounded-xl p-2 text-zinc-300 transition hover:bg-white/10 hover:text-white"
-            title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
-          >
-            {isFullscreen ? (
-              <Minimize2 className="h-3.5 w-3.5" />
-            ) : (
-              <Maximize2 className="h-3.5 w-3.5" />
-            )}
-          </button>
+          </select>
         </div>
-      )}
 
-      {/* Camera error subtle footer pill */}
-      {!isLive && cameraError && (
-        <div className="absolute bottom-3 left-3 z-20 inline-flex items-center gap-1.5 rounded-lg bg-black/75 px-2.5 py-1.5 text-[11px] text-rose-300">
-          <CameraOff className="h-3.5 w-3.5" />
-          <span>Camera unavailable</span>
-        </div>
-      )}
-    </div>
+        {/* Pink Split-Compare button (matches Delulu pink [|] button!) */}
+        <button
+          type="button"
+          onClick={() => {
+            if (showAiAsMain) {
+              setSplitCompare((v) => !v);
+            } else {
+              setMirrorCam((v) => !v);
+            }
+          }}
+          className={`flex h-8 w-8 items-center justify-center rounded-xl transition ${
+            splitCompare
+              ? "bg-[#FACC15] text-black"
+              : "bg-[#F472D0] text-[#0E0E11] hover:brightness-110"
+          }`}
+          title={
+            showAiAsMain
+              ? "Toggle Side-by-Side Split Compare (Original | AI)"
+              : "Mirror Webcam"
+          }
+        >
+          {showAiAsMain ? (
+            <Columns2 className="h-4 w-4 stroke-[2.2]" />
+          ) : (
+            <FlipHorizontal2 className="h-4 w-4 stroke-[2.2]" />
+          )}
+        </button>
+
+        {/* Live-only quick controls */}
+        {showAiAsMain && (
+          <>
+            <span className="h-5 w-px bg-white/10" />
+
+            <button
+              type="button"
+              onClick={onTogglePause}
+              className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/10 bg-[#0E0E11] text-zinc-200 transition hover:border-white/25 hover:text-white"
+              title={isPaused ? "Resume AI Stream" : "Pause AI Stream"}
+            >
+              {isPaused ? (
+                <Play className="h-3.5 w-3.5 text-emerald-400" />
+              ) : (
+                <Pause className="h-3.5 w-3.5" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowLowerThirdCam((v) => !v)}
+              className={`rounded-xl border px-2.5 py-1.5 text-[11px] font-bold uppercase tracking-wide transition ${
+                showLowerThirdCam
+                  ? "border-[#F472D0]/50 bg-[#F472D0]/15 text-[#F472D0]"
+                  : "border-white/10 bg-[#0E0E11] text-zinc-400"
+              }`}
+              title="Toggle lower-third self camera box"
+            >
+              CAM PIP
+            </button>
+
+            <button
+              type="button"
+              onClick={onToggleRecording}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold uppercase tracking-wide transition ${
+                isRecording
+                  ? "border-rose-500 bg-rose-500/20 text-rose-300"
+                  : "border-white/10 bg-[#0E0E11] text-zinc-200 hover:border-white/25"
+              }`}
+              title={isRecording ? "Stop & download video" : "Record AI video"}
+            >
+              {isRecording ? (
+                <Square className="h-3 w-3 fill-rose-400 text-rose-400" />
+              ) : (
+                <Circle className="h-3 w-3 text-rose-400" />
+              )}
+              <span>{isRecording ? "STOP" : "REC"}</span>
+            </button>
+          </>
+        )}
+
+        <button
+          type="button"
+          onClick={handleSnapshot}
+          className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/10 bg-[#0E0E11] text-zinc-300 transition hover:border-white/25 hover:text-white"
+          title="Save PNG Snapshot"
+        >
+          <Camera className="h-3.5 w-3.5" />
+        </button>
+
+        <button
+          type="button"
+          onClick={handleFullscreen}
+          className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/10 bg-[#0E0E11] text-zinc-300 transition hover:border-white/25 hover:text-white"
+          title="Toggle Fullscreen"
+        >
+          {isFullscreen ? (
+            <Minimize2 className="h-3.5 w-3.5" />
+          ) : (
+            <Maximize2 className="h-3.5 w-3.5" />
+          )}
+        </button>
+      </div>
+    </section>
   );
 }
