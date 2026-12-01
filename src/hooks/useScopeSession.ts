@@ -489,6 +489,20 @@ export function useScopeSession(backendUrl: string) {
         // DataChannel for live prompt, VACE, noise, and Reset Cache updates
         const dc = pc.createDataChannel("parameters", { ordered: true });
         dcRef.current = dc;
+        dc.onmessage = (evt) => {
+          try {
+            const payload = JSON.parse(String(evt.data));
+            if (payload?.type === "error" || payload?.error) {
+              const msg =
+                payload.message ||
+                payload.error?.message ||
+                String(payload.error);
+              setErrorMessage(`GPU Stream Error: ${msg}`);
+            }
+          } catch {
+            // non-JSON status message
+          }
+        };
 
         // Attach webcam video track
         const videoTrack = stream.getVideoTracks()[0];

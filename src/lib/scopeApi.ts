@@ -333,6 +333,7 @@ export function buildCharacterWorkflowPayloads(
   };
 
   const initialParameters: Record<string, unknown> = {
+    pipeline_ids: requiredPipelines,
     input_mode: "video",
     prompts: [{ text: promptText.trim() || "A photorealistic portrait", weight: 1 }],
     prompt_interpolation_method: "slerp",
