@@ -2,9 +2,12 @@ import {
   Bookmark,
   Check,
   ChevronLeft,
+  Home,
+  Image as ImageIcon,
   ImagePlus,
   Loader2,
   Plus,
+  RefreshCw,
   RotateCcw,
   Send,
   Sliders,
@@ -13,16 +16,19 @@ import {
   Trash2,
   User,
   Wand2,
+  Zap,
 } from "lucide-react";
 import { useRef, useState } from "react";
 import type {
+  BackgroundMode,
   ServerHealthInfo,
   SessionPhase,
+  SpeedPresetId,
   StepPreset,
   StudioSettings,
   VaeOption,
 } from "../types/scope";
-import { STYLE_PRESETS } from "../types/scope";
+import { RESOLUTION_PRESETS, STYLE_PRESETS } from "../types/scope";
 
 export interface CharacterCardItem {
   id: string;
@@ -42,11 +48,13 @@ interface StudioSidebarProps {
   selectedCharacterId: string | null;
   prompt: string;
   settings: StudioSettings;
+  needsReload: boolean;
   onAddCharacterFiles: (files: FileList | File[]) => void;
   onSelectCharacter: (id: string) => void;
   onRemoveCharacter: (id: string) => void;
   onPromptChange: (value: string) => void;
   onSettingsChange: (patch: Partial<StudioSettings>, liveSend?: boolean) => void;
+  onApplySpeedPreset: (preset: SpeedPresetId) => void;
   onExecute: () => void;
   onStopLive: () => void;
   onApplyPromptLive: (value?: string) => void;
@@ -64,11 +72,13 @@ export function StudioSidebar({
   selectedCharacterId,
   prompt,
   settings,
+  needsReload,
   onAddCharacterFiles,
   onSelectCharacter,
   onRemoveCharacter,
   onPromptChange,
   onSettingsChange,
+  onApplySpeedPreset,
   onExecute,
   onStopLive,
   onApplyPromptLive,
@@ -263,6 +273,57 @@ export function StudioSidebar({
             </button>
           )}
         </div>
+
+        {/* Switchable Background Mode Bar: Picture BG vs My Room BG */}
+        <div className="mt-3 grid grid-cols-2 gap-1.5 rounded-xl border border-white/10 bg-[#0E0E11] p-1">
+          {(
+            [
+              {
+                id: "picture" as BackgroundMode,
+                label: "Picture BG",
+                icon: ImageIcon,
+                title: "Full depth swap — uses character/prompt background",
+              },
+              {
+                id: "room" as BackgroundMode,
+                label: "My Room BG",
+                icon: Home,
+                title: "Faster direct RGB + VACE — keeps your real room & lighting",
+              },
+            ] as const
+          ).map((mode) => {
+            const Icon = mode.icon;
+            const active = settings.backgroundMode === mode.id;
+            return (
+              <button
+                key={mode.id}
+                type="button"
+                onClick={() => onSettingsChange({ backgroundMode: mode.id })}
+                title={mode.title}
+                className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-[11px] font-bold transition ${
+                  active
+                    ? "bg-[#F472D0] text-[#0E0E11] shadow"
+                    : "text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200"
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5 stroke-[2.3]" />
+                <span>{mode.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Apply & Reload banner when load-time settings change while Live */}
+        {isLive && needsReload && (
+          <button
+            type="button"
+            onClick={onExecute}
+            className="mt-2.5 flex w-full items-center justify-center gap-2 rounded-xl bg-[#FACC15] py-2 text-xs font-extrabold uppercase tracking-wider text-black shadow-lg transition hover:brightness-105"
+          >
+            <RefreshCw className="h-3.5 w-3.5 stroke-[2.5]" />
+            <span>Apply Mode / Speed &amp; Reload</span>
+          </button>
+        )}
       </div>
 
       {/* === CATEGORY PILL TABS (Exact Delulu pill bar with pink active tab!) === */}
@@ -468,7 +529,64 @@ export function StudioSidebar({
         {/* TAB 3: TUNING & QUALITY */}
         {activeTab === "tuning" && (
           <div className="space-y-4">
-            <div className="rounded-xl border border-white/10 bg-[#0E0E11] p-3.5 space-y-4">
+            {/* 1-Click Performance / Speed Presets */}
+            <div className="rounded-xl border border-white/10 bg-[#0E0E11] p-3.5">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-zinc-300">
+                  <Zap className="h-3.5 w-3.5 text-[#FACC15]" />
+                  Speed &amp; Quality Mode
+                </span>
+                <span className="text-[10px] text-zinc-500">1-Click</span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    {
+                      id: "turbo" as SpeedPresetId,
+                      label: "Turbo",
+                      sub: "Max FPS",
+                      active:
+                        settings.stepPreset === "fast" &&
+                        settings.vaeType === "lightvae",
+                    },
+                    {
+                      id: "balanced" as SpeedPresetId,
+                      label: "Balanced",
+                      sub: "Best Mix",
+                      active:
+                        settings.stepPreset === "balanced" &&
+                        settings.vaeType === "wan",
+                    },
+                    {
+                      id: "sharp" as SpeedPresetId,
+                      label: "Sharp",
+                      sub: "HD Face",
+                      active:
+                        settings.stepPreset === "sharp" &&
+                        settings.vaeType === "wan",
+                    },
+                  ] as const
+                ).map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => onApplySpeedPreset(p.id)}
+                    className={`flex flex-col items-center rounded-lg border py-2 transition ${
+                      p.active
+                        ? "border-[#FACC15] bg-[#FACC15]/15 text-[#FACC15]"
+                        : "border-white/10 bg-[#141418] text-zinc-300 hover:border-white/25"
+                    }`}
+                  >
+                    <span className="text-[11px] font-extrabold uppercase">
+                      {p.label}
+                    </span>
+                    <span className="text-[9px] opacity-75">{p.sub}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-4 rounded-xl border border-white/10 bg-[#0E0E11] p-3.5">
               <div>
                 <div className="mb-1.5 flex items-center justify-between text-xs">
                   <span className="font-semibold text-zinc-200">
@@ -531,7 +649,39 @@ export function StudioSidebar({
               )}
             </div>
 
-            <div className="rounded-xl border border-white/10 bg-[#0E0E11] p-3.5 space-y-3.5 text-xs">
+            <div className="space-y-3.5 rounded-xl border border-white/10 bg-[#0E0E11] p-3.5 text-xs">
+              <div>
+                <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                  Resolution &amp; Frame Shape
+                </label>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {RESOLUTION_PRESETS.map((res) => {
+                    const active =
+                      settings.width === res.width &&
+                      settings.height === res.height;
+                    return (
+                      <button
+                        key={res.id}
+                        type="button"
+                        onClick={() =>
+                          onSettingsChange({
+                            width: res.width,
+                            height: res.height,
+                          })
+                        }
+                        className={`rounded-lg border px-2 py-1.5 text-[10px] font-bold transition ${
+                          active
+                            ? "border-[#F472D0] bg-[#F472D0]/15 text-[#F472D0]"
+                            : "border-white/10 bg-[#141418] text-zinc-400 hover:text-zinc-200"
+                        }`}
+                      >
+                        {res.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div>
                 <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-wider text-zinc-400">
                   Denoising Steps

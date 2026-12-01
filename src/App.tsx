@@ -11,8 +11,13 @@ import { normalizeBackendUrl } from "./lib/scopeApi";
 import {
   DEFAULT_PROMPT,
   DEFAULT_STUDIO_SETTINGS,
+  type SpeedPresetId,
   type StudioSettings,
 } from "./types/scope";
+
+function getLoadSignature(s: StudioSettings): string {
+  return `${s.width}x${s.height}|${s.backgroundMode}|${s.vaeType}|${s.stepPreset}|${s.useRife}`;
+}
 
 const STORAGE_KEY_BACKEND = "personalive_backend_url";
 const STORAGE_KEY_PROMPT = "personalive_saved_prompt";
@@ -53,6 +58,7 @@ export function App() {
   const [settings, setSettings] = useState<StudioSettings>(
     DEFAULT_STUDIO_SETTINGS
   );
+  const [activeLoadSig, setActiveLoadSig] = useState<string>("");
   const [toast, setToast] = useState<string | null>(null);
 
   const charactersRef = useRef<CharacterCardItem[]>([]);
@@ -75,6 +81,11 @@ export function App() {
   }, []);
 
   const session = useScopeSession(backendUrl);
+
+  const needsReload =
+    session.phase === "live" &&
+    activeLoadSig !== "" &&
+    activeLoadSig !== getLoadSignature(settings);
 
   // Auto-open live webcam preview immediately on load (Delulu Standby viewfinder!)
   const cameraBootedRef = useRef(false);
@@ -128,6 +139,7 @@ export function App() {
         session.serverHealth.state === "online" &&
         backendUrl
       ) {
+        setActiveLoadSig(getLoadSignature(settings));
         void session.startLive({
           characterFile: item.file,
           prompt,
@@ -214,6 +226,58 @@ export function App() {
     [session]
   );
 
+  const handleApplySpeedPreset = useCallback(
+    (preset: SpeedPresetId) => {
+      if (preset === "turbo") {
+        setSettings((prev) => ({
+          ...prev,
+          width: 576,
+          height: 320,
+          stepPreset: "fast",
+          vaeType: "lightvae",
+        }));
+        showToast("Turbo Speed Mode selected (576×320 · 2 Steps · LightVAE)");
+      } else if (preset === "balanced") {
+        setSettings((prev) => ({
+          ...prev,
+          width: 576,
+          height: 320,
+          stepPreset: "balanced",
+          vaeType: "wan",
+        }));
+        showToast("Balanced Mode selected (576×320 · 3 Steps · Full Wan)");
+      } else {
+        setSettings((prev) => ({
+          ...prev,
+          width: 640,
+          height: 384,
+          stepPreset: "sharp",
+          vaeType: "wan",
+        }));
+        showToast("Sharp HD Mode selected (640×384 · 4 Steps · Full Wan)");
+      }
+    },
+    [showToast]
+  );
+
+  const handleToggleTurbo = useCallback(() => {
+    const isTurbo =
+      settings.stepPreset === "fast" && settings.vaeType === "lightvae";
+    handleApplySpeedPreset(isTurbo ? "balanced" : "turbo");
+  }, [settings.stepPreset, settings.vaeType, handleApplySpeedPreset]);
+
+  const handleToggleBackgroundMode = useCallback(() => {
+    setSettings((prev) => {
+      const next = prev.backgroundMode === "picture" ? "room" : "picture";
+      showToast(
+        next === "room"
+          ? "Switched to My Room BG (faster direct RGB)"
+          : "Switched to Picture BG (full depth swap)"
+      );
+      return { ...prev, backgroundMode: next };
+    });
+  }, [showToast]);
+
   const handleResetCache = useCallback(() => {
     if (session.resetCache()) {
       showToast("AI temporal cache reset");
@@ -221,6 +285,7 @@ export function App() {
   }, [session, showToast]);
 
   const handleExecute = useCallback(() => {
+    setActiveLoadSig(getLoadSignature(settings));
     void session.startLive({
       characterFile: selectedCharacter?.file ?? null,
       prompt,
@@ -263,11 +328,13 @@ export function App() {
           selectedCharacterId={selectedCharacterId}
           prompt={prompt}
           settings={settings}
+          needsReload={needsReload}
           onAddCharacterFiles={handleAddCharacterFiles}
           onSelectCharacter={handleSelectCharacter}
           onRemoveCharacter={handleRemoveCharacter}
           onPromptChange={setPrompt}
           onSettingsChange={handleSettingsChange}
+          onApplySpeedPreset={handleApplySpeedPreset}
           onExecute={handleExecute}
           onStopLive={session.stopLive}
           onApplyPromptLive={handleApplyPromptLive}
@@ -292,13 +359,17 @@ export function App() {
           isRecording={session.isRecording}
           recordingSeconds={session.recordingSeconds}
           sidebarCollapsed={sidebarCollapsed}
+          needsReload={needsReload}
           onToggleSidebar={() => setSidebarCollapsed((v) => !v)}
           onStartCamera={(id) => {
             void session.startCamera(id).catch(() => {});
           }}
-          onChangeResolution={(size) =>
-            handleSettingsChange({ width: size, height: size })
+          onChangeResolution={(width, height) =>
+            handleSettingsChange({ width, height })
           }
+          onToggleBackgroundMode={handleToggleBackgroundMode}
+          onToggleTurbo={handleToggleTurbo}
+          onReloadLive={handleExecute}
           onTogglePause={session.togglePause}
           onResetCache={handleResetCache}
           onToggleRecording={session.toggleRecording}

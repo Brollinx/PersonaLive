@@ -90,10 +90,52 @@ export interface PipelineLoadRequest {
 
 export type VaeOption = "lightvae" | "wan";
 export type StepPreset = "fast" | "balanced" | "sharp";
+export type BackgroundMode = "picture" | "room";
+export type SpeedPresetId = "turbo" | "balanced" | "sharp";
+
+export interface ResolutionPreset {
+  id: string;
+  label: string;
+  shortLabel: string;
+  width: number;
+  height: number;
+}
+
+export const RESOLUTION_PRESETS: ResolutionPreset[] = [
+  {
+    id: "576x320",
+    label: "16:9 Wide · Fast (576×320)",
+    shortLabel: "16:9 · FAST",
+    width: 576,
+    height: 320,
+  },
+  {
+    id: "640x384",
+    label: "16:9 Wide · Sharp (640×384)",
+    shortLabel: "16:9 · SHARP",
+    width: 640,
+    height: 384,
+  },
+  {
+    id: "448x448",
+    label: "1:1 Square · Fast (448×448)",
+    shortLabel: "448P · SQ",
+    width: 448,
+    height: 448,
+  },
+  {
+    id: "512x512",
+    label: "1:1 Square · Sharp (512×512)",
+    shortLabel: "512P · SQ",
+    width: 512,
+    height: 512,
+  },
+];
 
 export interface StudioSettings {
   width: number;
   height: number;
+  backgroundMode: BackgroundMode;
   vaeType: VaeOption;
   stepPreset: StepPreset;
   vaceContextScale: number;
@@ -137,10 +179,11 @@ export const DEFAULT_PROMPT =
   "A photorealistic portrait of the character, natural lighting, high quality";
 
 export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
-  width: 448,
-  height: 448,
-  vaeType: "lightvae",
-  stepPreset: "sharp",
+  width: 576,
+  height: 320,
+  backgroundMode: "picture",
+  vaeType: "wan",
+  stepPreset: "balanced",
   vaceContextScale: 1.0,
   noiseScale: 0.7,
   noiseController: true,
