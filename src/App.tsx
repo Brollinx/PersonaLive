@@ -242,7 +242,7 @@ export function App() {
   }, []);
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#0E0E11] text-zinc-100">
+    <div className="flex min-h-screen flex-col bg-[#0E0E11] text-zinc-100 lg:h-screen lg:overflow-hidden">
       <HeaderBar
         activeTab={activeTab}
         onChangeTab={handleTopTabChange}
@@ -253,9 +253,10 @@ export function App() {
       />
 
       {/* Exact Delulu 2-Column Studio Layout: Left Controls/Faces + Right Hero Viewfinder */}
-      <main className="flex flex-1 flex-col lg:h-[calc(100vh-3.5rem)] lg:flex-row lg:overflow-hidden">
+      <main className="flex min-h-0 flex-1 flex-col lg:flex-row lg:overflow-hidden">
         <StudioSidebar
           collapsed={sidebarCollapsed}
+          onCollapse={() => setSidebarCollapsed(true)}
           phase={session.phase}
           serverHealth={session.serverHealth}
           characters={characters}

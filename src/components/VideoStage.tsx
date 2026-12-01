@@ -1,6 +1,5 @@
 import {
   Camera,
-  ChevronLeft,
   ChevronRight,
   Circle,
   Columns2,
@@ -159,25 +158,23 @@ export function VideoStage({
   };
 
   return (
-    <section className="relative flex min-h-[420px] flex-1 flex-col items-center justify-between gap-3 bg-[#0E0E11] px-4 py-4 sm:px-6">
-      {/* Sidebar Collapse Toggle Handle */}
-      <button
-        type="button"
-        onClick={onToggleSidebar}
-        className="absolute left-2 top-5 z-20 hidden h-8 w-8 items-center justify-center rounded-full border border-white/10 bg-[#18181F] text-zinc-400 transition hover:border-[#F472D0]/50 hover:text-white lg:flex"
-        title={sidebarCollapsed ? "Show control panel" : "Hide control panel"}
-      >
-        {sidebarCollapsed ? (
+    <section className="relative flex min-h-[420px] flex-1 flex-col items-center justify-between gap-3 bg-[#0E0E11] px-4 py-4 sm:px-6 lg:min-h-0">
+      {/* Expand Sidebar Handle (only shown when sidebar is collapsed — zero bracket overlap!) */}
+      {sidebarCollapsed && (
+        <button
+          type="button"
+          onClick={onToggleSidebar}
+          className="absolute left-3 top-1/2 z-30 hidden h-10 w-6 -translate-y-1/2 items-center justify-center rounded-r-xl border border-l-0 border-white/15 bg-[#18181F] text-zinc-300 shadow-lg transition hover:border-[#F472D0]/60 hover:text-[#F472D0] lg:flex"
+          title="Show control panel"
+        >
           <ChevronRight className="h-4 w-4" />
-        ) : (
-          <ChevronLeft className="h-4 w-4" />
-        )}
-      </button>
+        </button>
+      )}
 
       {/* HERO VIEWFINDER FRAME (Delulu-style crisp rounded video monitor with pink brackets) */}
       <div
         ref={frameRef}
-        className="relative flex w-full max-w-[1040px] flex-1 items-center justify-center overflow-hidden rounded-2xl border border-white/10 bg-[#070709] shadow-2xl"
+        className="relative flex min-h-0 w-full max-w-[1040px] flex-1 items-center justify-center overflow-hidden rounded-2xl border border-white/10 bg-[#070709] shadow-2xl"
       >
         {/* Pink Viewfinder Corner Brackets */}
         <span className="pointer-events-none absolute left-3 top-3 z-20 h-6 w-6 rounded-tl-md border-l-2 border-t-2 border-[#F472D0]/85" />

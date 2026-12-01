@@ -1,6 +1,7 @@
 import {
   Bookmark,
   Check,
+  ChevronLeft,
   ImagePlus,
   Loader2,
   Plus,
@@ -34,6 +35,7 @@ type LibraryTab = "characters" | "styles" | "tuning";
 
 interface StudioSidebarProps {
   collapsed: boolean;
+  onCollapse: () => void;
   phase: SessionPhase;
   serverHealth: ServerHealthInfo;
   characters: CharacterCardItem[];
@@ -55,6 +57,7 @@ interface StudioSidebarProps {
 
 export function StudioSidebar({
   collapsed,
+  onCollapse,
   phase,
   serverHealth,
   characters,
@@ -124,8 +127,22 @@ export function StudioSidebar({
         }}
       />
 
-      {/* === TOP COMPOSER (Matches Delulu: Custom Prompt Box + Square Image Picker + EXECUTE Bar) === */}
-      <div className="border-b border-white/[0.08] p-4">
+      {/* === TOP COMPOSER (Matches Delulu: Collapse Row + Prompt Box + Square Photo Picker + EXECUTE Bar) === */}
+      <div className="border-b border-white/[0.08] px-4 pb-4 pt-2.5">
+        <div className="mb-2 hidden items-center justify-between lg:flex">
+          <span className="text-[10px] font-bold uppercase tracking-widest text-zinc-500">
+            Studio Controls
+          </span>
+          <button
+            type="button"
+            onClick={onCollapse}
+            className="flex h-6 w-6 items-center justify-center rounded-md text-zinc-400 transition hover:bg-white/10 hover:text-white"
+            title="Hide control panel"
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </button>
+        </div>
+
         <div className="flex items-stretch gap-2.5">
           {/* Prompt Box */}
           <textarea
@@ -354,45 +371,39 @@ export function StudioSidebar({
                 return (
                   <div
                     key={char.id}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => onSelectCharacter(char.id)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        onSelectCharacter(char.id);
-                      }
-                    }}
-                    className={`group relative aspect-[4/3] cursor-pointer overflow-hidden rounded-xl border-2 bg-[#0E0E11] transition ${
+                    className={`group relative aspect-[4/3] overflow-hidden rounded-xl border-2 bg-[#0E0E11] transition ${
                       isSelected
                         ? "border-[#F472D0] shadow-lg shadow-pink-500/20"
                         : "border-white/10 hover:border-white/30"
                     }`}
                   >
-                    <img
-                      src={char.previewUrl}
-                      alt={char.name}
-                      className="h-full w-full object-cover transition duration-200 group-hover:scale-105"
-                    />
-                    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent px-2.5 pb-2 pt-6">
-                      <p className="truncate text-[11px] font-semibold text-white">
-                        {char.name}
-                      </p>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onSelectCharacter(char.id)}
+                      className="block h-full w-full text-left focus:outline-none"
+                    >
+                      <img
+                        src={char.previewUrl}
+                        alt={char.name}
+                        className="h-full w-full object-cover transition duration-200 group-hover:scale-105"
+                      />
+                      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent px-2.5 pb-2 pt-6">
+                        <p className="truncate text-[11px] font-semibold text-white">
+                          {char.name}
+                        </p>
+                      </div>
+                    </button>
 
                     {isSelected && (
-                      <span className="absolute left-2 top-2 flex h-5 w-5 items-center justify-center rounded-full bg-[#F472D0] text-[#0E0E11] shadow">
+                      <span className="pointer-events-none absolute left-2 top-2 flex h-5 w-5 items-center justify-center rounded-full bg-[#F472D0] text-[#0E0E11] shadow">
                         <Check className="h-3 w-3 stroke-[3]" />
                       </span>
                     )}
 
                     <button
                       type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onRemoveCharacter(char.id);
-                      }}
-                      className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-zinc-300 opacity-0 transition hover:bg-rose-600 hover:text-white group-hover:opacity-100"
+                      onClick={() => onRemoveCharacter(char.id)}
+                      className="absolute right-2 top-2 z-10 flex h-6 w-6 items-center justify-center rounded-full bg-black/75 text-zinc-300 opacity-0 transition hover:bg-rose-600 hover:text-white group-hover:opacity-100"
                       title="Remove character card"
                     >
                       <Trash2 className="h-3 w-3" />

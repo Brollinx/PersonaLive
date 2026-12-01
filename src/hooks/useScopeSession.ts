@@ -156,18 +156,55 @@ export function useScopeSession(backendUrl: string) {
         ...(deviceId ? { deviceId: { exact: deviceId } } : { facingMode: "user" }),
       };
 
-      const stream = await navigator.mediaDevices.getUserMedia({
+      let stream = await navigator.mediaDevices.getUserMedia({
         video: videoConstraints,
         audio: false,
       });
-
-      setLocalStream(stream);
-      localStreamRef.current = stream;
 
       // Enumerate available video inputs after permission is granted
       const devices = await navigator.mediaDevices.enumerateDevices();
       const videoInputs = devices.filter((d) => d.kind === "videoinput");
       setCameraDevices(videoInputs);
+
+      // If no specific camera was requested and the browser picked a virtual camera
+      // (like DroidCam / OBS Virtual / Snap), prefer a real physical webcam if present.
+      if (!deviceId && videoInputs.length > 1) {
+        const currentTrack = stream.getVideoTracks()[0];
+        const currentLabel = currentTrack?.label ?? "";
+        const isVirtual = /droidcam|obs virtual|virtual camera|iriun|epoccam/i.test(
+          currentLabel
+        );
+        if (isVirtual) {
+          const physical = videoInputs.find(
+            (d) =>
+              d.deviceId &&
+              !/droidcam|obs virtual|virtual camera|iriun|epoccam/i.test(d.label)
+          );
+          if (physical) {
+            try {
+              stream.getTracks().forEach((t) => t.stop());
+              stream = await navigator.mediaDevices.getUserMedia({
+                video: {
+                  width: { ideal: 640 },
+                  height: { ideal: 480 },
+                  frameRate: { ideal: 30, max: 30 },
+                  deviceId: { exact: physical.deviceId },
+                },
+                audio: false,
+              });
+            } catch {
+              // Fall back to default stream if switching fails
+              stream = await navigator.mediaDevices.getUserMedia({
+                video: videoConstraints,
+                audio: false,
+              });
+            }
+          }
+        }
+      }
+
+      setLocalStream(stream);
+      localStreamRef.current = stream;
 
       const activeTrack = stream.getVideoTracks()[0];
       const activeDeviceId = activeTrack?.getSettings().deviceId;
