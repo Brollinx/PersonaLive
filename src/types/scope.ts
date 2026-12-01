@@ -15,11 +15,13 @@ export interface AssetFileInfo {
 }
 
 export interface ModelDownloadProgress {
+  is_downloading?: boolean;
   percentage?: number;
   downloaded_mb?: number;
   total_mb?: number;
-  current_artifact?: string;
+  current_artifact?: string | null;
   status?: string;
+  error?: string | null;
 }
 
 export interface ModelStatusResponse {

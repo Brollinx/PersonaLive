@@ -51,13 +51,34 @@ export async function getIceServers(baseUrl: string): Promise<IceServersResponse
  * POST /api/v1/assets?filename=<encodedName>
  * Content-Type: application/octet-stream
  */
+const ALLOWED_IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".webp", ".bmp"]);
+
+function ensureImageFilename(file: File): string {
+  const raw = (file.name || "").trim();
+  const dotIdx = raw.lastIndexOf(".");
+  const ext = dotIdx >= 0 ? raw.slice(dotIdx).toLowerCase() : "";
+  if (raw && ALLOWED_IMAGE_EXTS.has(ext)) {
+    return raw;
+  }
+  const mimeExt =
+    file.type === "image/png"
+      ? ".png"
+      : file.type === "image/webp"
+      ? ".webp"
+      : file.type === "image/bmp"
+      ? ".bmp"
+      : ".jpg";
+  const base = raw ? raw.replace(/\.[^/.]+$/, "") : `character-${Date.now()}`;
+  return `${base}${mimeExt}`;
+}
+
 export async function uploadCharacterAsset(
   baseUrl: string,
   file: File
 ): Promise<AssetFileInfo> {
   const url = normalizeBackendUrl(baseUrl);
   const bytes = await file.arrayBuffer();
-  const safeName = encodeURIComponent(file.name || `character-${Date.now()}.jpg`);
+  const safeName = encodeURIComponent(ensureImageFilename(file));
 
   const res = await fetch(`${url}/api/v1/assets?filename=${safeName}`, {
     method: "POST",
@@ -92,13 +113,17 @@ export async function checkModelStatus(
 export async function downloadPipelineModels(
   baseUrl: string,
   pipelineId: string
-): Promise<{ message: string }> {
+): Promise<{ message: string; alreadyInProgress?: boolean }> {
   const url = normalizeBackendUrl(baseUrl);
   const res = await fetch(`${url}/api/v1/models/download`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ pipeline_id: pipelineId }),
   });
+  // Scope returns HTTP 409 when this pipeline's model download is already running
+  if (res.status === 409) {
+    return { message: "Download already in progress", alreadyInProgress: true };
+  }
   return handleJsonResponse<{ message: string }>(
     res,
     `Start model download (${pipelineId})`

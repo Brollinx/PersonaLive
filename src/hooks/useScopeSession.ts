@@ -399,16 +399,20 @@ export function useScopeSession(backendUrl: string) {
           let modelStatus = await checkModelStatus(normalized, pipelineId);
 
           if (!modelStatus.downloaded) {
-            if (!modelStatus.downloading) {
+            const alreadyDownloading = Boolean(
+              modelStatus.downloading || modelStatus.progress?.is_downloading
+            );
+            if (!alreadyDownloading) {
               setStatusMessage(`Starting download for ${pipelineId}...`);
               await downloadPipelineModels(normalized, pipelineId);
             }
 
             while (!modelStatus.downloaded) {
               if (isCancelled()) return;
-              if (modelStatus.error) {
+              const dlErr = modelStatus.error || modelStatus.progress?.error;
+              if (dlErr) {
                 throw new Error(
-                  `Model download failed (${pipelineId}): ${modelStatus.error}`
+                  `Model download failed (${pipelineId}): ${dlErr}`
                 );
               }
               const pct = modelStatus.progress?.percentage;
