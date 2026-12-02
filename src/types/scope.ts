@@ -90,53 +90,10 @@ export interface PipelineLoadRequest {
 
 export type VaeOption = "lightvae" | "wan";
 export type StepPreset = "fast" | "balanced" | "sharp";
-export type BackgroundMode = "picture" | "room";
-export type SpeedPresetId = "turbo" | "balanced" | "sharp";
-export type SubjectLock = "auto" | "woman" | "man" | "character";
-
-export interface ResolutionPreset {
-  id: string;
-  label: string;
-  shortLabel: string;
-  width: number;
-  height: number;
-}
-
-export const RESOLUTION_PRESETS: ResolutionPreset[] = [
-  {
-    id: "576x320",
-    label: "16:9 Wide · Fast (576×320)",
-    shortLabel: "16:9 · FAST",
-    width: 576,
-    height: 320,
-  },
-  {
-    id: "640x384",
-    label: "16:9 Wide · Sharp (640×384)",
-    shortLabel: "16:9 · SHARP",
-    width: 640,
-    height: 384,
-  },
-  {
-    id: "448x448",
-    label: "1:1 Square · Fast (448×448)",
-    shortLabel: "448P · SQ",
-    width: 448,
-    height: 448,
-  },
-  {
-    id: "512x512",
-    label: "1:1 Square · Sharp (512×512)",
-    shortLabel: "512P · SQ",
-    width: 512,
-    height: 512,
-  },
-];
 
 export interface StudioSettings {
   width: number;
   height: number;
-  backgroundMode: BackgroundMode;
   vaeType: VaeOption;
   stepPreset: StepPreset;
   vaceContextScale: number;
@@ -167,8 +124,7 @@ export interface ServerHealthInfo {
 export interface StylePreset {
   id: string;
   label: string;
-  description: string;
-  styleDirective: string;
+  prompt: string;
 }
 
 export const STEP_PRESET_VALUES: Record<StepPreset, number[]> = {
@@ -177,49 +133,16 @@ export const STEP_PRESET_VALUES: Record<StepPreset, number[]> = {
   sharp: [1000, 750, 500, 250],
 };
 
-export const SUBJECT_LOCK_OPTIONS: {
-  id: SubjectLock;
-  label: string;
-  hint: string;
-}[] = [
-  { id: "auto", label: "Auto", hint: "Match reference image automatically" },
-  { id: "woman", label: "Woman", hint: "Lock strongly to female reference" },
-  { id: "man", label: "Man", hint: "Lock strongly to male reference" },
-  { id: "character", label: "Stylized", hint: "Anime, 3D, or fictional character" },
-];
-
-export function buildEffectivePrompt(
-  subjectLock: SubjectLock,
-  styleDirective: string,
-  customPromptOverride: string
-): string {
-  const custom = customPromptOverride.trim();
-  if (custom) return custom;
-
-  const identityCore: Record<SubjectLock, string> = {
-    auto: "Exact likeness of the person shown in the reference image, faithfully preserving their exact face, gender, hairstyle, skin tone, and clothing, natural talking mouth movements, eye contact, and head gestures",
-    woman:
-      "Photorealistic portrait of the woman shown in the reference image, faithfully preserving her exact feminine face, hairstyle, skin tone, and clothing, natural talking mouth movements, eye contact, and head gestures",
-    man: "Photorealistic portrait of the man shown in the reference image, faithfully preserving his exact masculine face, hairstyle, skin tone, and clothing, natural talking mouth movements, eye contact, and head gestures",
-    character:
-      "Exact likeness of the stylized character shown in the reference image, faithfully preserving their exact face, hair, colors, and outfit, expressive talking mouth movements and head gestures",
-  };
-
-  return `${identityCore[subjectLock]}, ${styleDirective}`;
-}
-
-export const DEFAULT_STYLE_ID = "photoreal";
-
-export const DEFAULT_PROMPT = "";
+export const DEFAULT_PROMPT =
+  "A photorealistic portrait of the character, natural lighting, high quality";
 
 export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
-  width: 576,
-  height: 320,
-  backgroundMode: "picture",
-  vaeType: "wan",
-  stepPreset: "balanced",
-  vaceContextScale: 1.15,
-  noiseScale: 0.65,
+  width: 448,
+  height: 448,
+  vaeType: "lightvae",
+  stepPreset: "sharp",
+  vaceContextScale: 1.0,
+  noiseScale: 0.7,
   noiseController: true,
   kvCacheAttentionBias: 0.3,
   baseSeed: 42,
@@ -230,42 +153,37 @@ export const STYLE_PRESETS: StylePreset[] = [
   {
     id: "photoreal",
     label: "Photorealistic",
-    description: "Natural realistic lighting & true skin detail",
-    styleDirective: "soft natural lighting, photorealistic, high quality video",
+    prompt:
+      "A photorealistic portrait of the character, natural lighting, high quality",
   },
   {
     id: "cinematic",
     label: "Cinematic Film",
-    description: "35mm movie lighting with shallow depth of field",
-    styleDirective:
-      "cinematic 35mm film lighting, subtle rim light, shallow depth of field, ultra detailed",
+    prompt:
+      "Cinematic 35mm film portrait of the character, dramatic soft rim lighting, shallow depth of field, ultra detailed",
   },
   {
     id: "studio-glow",
     label: "Studio Portrait",
-    description: "Crisp editorial softbox lighting",
-    styleDirective:
-      "editorial studio softbox lighting, crisp focus, realistic skin texture, high quality",
+    prompt:
+      "High-fashion editorial studio portrait of the character, crisp softbox lighting, sharp focus, realistic skin texture",
   },
   {
     id: "cyberpunk",
     label: "Neon Cyber",
-    description: "Vibrant cyan & magenta night reflections",
-    styleDirective:
-      "illuminated by vibrant neon cyan and magenta city lights, moody reflections, ultra detailed",
+    prompt:
+      "Photorealistic cyberpunk portrait of the character illuminated by neon cyan and amber city lights, moody reflections, high detail",
   },
   {
     id: "anime",
     label: "Anime Film",
-    description: "Luminous high-budget anime feature style",
-    styleDirective:
-      "high-budget animated anime film style, expressive eyes, luminous lighting, clean linework",
+    prompt:
+      "High-budget animated feature film portrait of the character, expressive eyes, luminous lighting, cel-shaded detail",
   },
   {
     id: "oil-paint",
     label: "Fine Oil Paint",
-    description: "Rich classical gallery portrait brushstrokes",
-    styleDirective:
-      "classical fine oil painting portrait, rich visible brushstrokes, warm gallery lighting",
+    prompt:
+      "Masterpiece classical oil painting portrait of the character, rich brushstrokes, warm gallery lighting, museum quality",
   },
 ];

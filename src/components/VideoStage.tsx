@@ -4,27 +4,19 @@ import {
   Circle,
   Columns2,
   FlipHorizontal2,
-  Home,
-  Image as ImageIcon,
   Loader2,
   Maximize2,
   Minimize2,
   Pause,
   Play,
-  RefreshCw,
   RotateCcw,
   Shield,
   Square,
   VideoOff,
-  Zap,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { SessionTelemetry } from "../hooks/useScopeSession";
-import {
-  RESOLUTION_PRESETS,
-  type SessionPhase,
-  type StudioSettings,
-} from "../types/scope";
+import type { SessionPhase, StudioSettings } from "../types/scope";
 
 interface VideoStageProps {
   phase: SessionPhase;
@@ -42,13 +34,9 @@ interface VideoStageProps {
   isRecording: boolean;
   recordingSeconds: number;
   sidebarCollapsed: boolean;
-  needsReload: boolean;
   onToggleSidebar: () => void;
   onStartCamera: (deviceId?: string) => void;
-  onChangeResolution: (width: number, height: number) => void;
-  onToggleBackgroundMode: () => void;
-  onToggleTurbo: () => void;
-  onReloadLive: () => void;
+  onChangeResolution: (size: number) => void;
   onTogglePause: () => void;
   onResetCache: () => void;
   onToggleRecording: () => void;
@@ -79,13 +67,9 @@ export function VideoStage({
   isRecording,
   recordingSeconds,
   sidebarCollapsed,
-  needsReload,
   onToggleSidebar,
   onStartCamera,
   onChangeResolution,
-  onToggleBackgroundMode,
-  onToggleTurbo,
-  onReloadLive,
   onTogglePause,
   onResetCache,
   onToggleRecording,
@@ -348,19 +332,8 @@ export function VideoStage({
           )}
         </div>
 
-        {/* === TOP-RIGHT BADGE (Delulu Yellow Action Pills) === */}
+        {/* === TOP-RIGHT BADGE (Delulu Yellow Mode Pill) === */}
         <div className="absolute right-6 top-6 z-30 flex items-center gap-2">
-          {showAiAsMain && needsReload && (
-            <button
-              type="button"
-              onClick={onReloadLive}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[#F472D0] px-3.5 py-1.5 text-[11px] font-extrabold uppercase tracking-wider text-[#0E0E11] shadow-lg transition hover:brightness-110"
-              title="Apply updated background / speed settings"
-            >
-              <RefreshCw className="h-3.5 w-3.5 stroke-[2.5]" />
-              APPLY &amp; RELOAD
-            </button>
-          )}
           {showAiAsMain && (
             <button
               type="button"
@@ -412,61 +385,16 @@ export function VideoStage({
 
       {/* === BOTTOM CONTROL PILL DOCK (Exact Delulu bottom bar style!) === */}
       <div className="flex flex-wrap items-center justify-center gap-2 rounded-2xl border border-white/10 bg-[#15151B] px-3 py-2 shadow-xl">
-        {/* Resolution pill (16:9 widescreen + 1:1 square) */}
+        {/* Resolution pill */}
         <select
-          value={`${settings.width}x${settings.height}`}
-          onChange={(e) => {
-            const preset = RESOLUTION_PRESETS.find((p) => p.id === e.target.value);
-            if (preset) onChangeResolution(preset.width, preset.height);
-          }}
+          value={settings.width}
+          onChange={(e) => onChangeResolution(Number(e.target.value))}
           className="rounded-xl border border-white/10 bg-[#0E0E11] px-3 py-1.5 text-xs font-bold uppercase tracking-wide text-zinc-200 outline-none focus:border-[#F472D0]"
           title="AI Output Resolution"
         >
-          {RESOLUTION_PRESETS.map((p) => (
-            <option key={p.id} value={p.id} className="bg-[#0E0E11]">
-              {p.shortLabel}
-            </option>
-          ))}
+          <option value={448}>448P · FAST</option>
+          <option value={512}>512P · SHARP</option>
         </select>
-
-        {/* Quick Background Switch Pill (Picture BG <-> My Room BG) */}
-        <button
-          type="button"
-          onClick={onToggleBackgroundMode}
-          className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold uppercase tracking-wide transition ${
-            settings.backgroundMode === "room"
-              ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-300"
-              : "border-white/10 bg-[#0E0E11] text-zinc-200 hover:border-[#F472D0]/50"
-          }`}
-          title="Switch between Picture Background (Depth) and My Room Background (Faster Direct RGB)"
-        >
-          {settings.backgroundMode === "room" ? (
-            <>
-              <Home className="h-3.5 w-3.5" />
-              <span>MY ROOM</span>
-            </>
-          ) : (
-            <>
-              <ImageIcon className="h-3.5 w-3.5" />
-              <span>PIC BG</span>
-            </>
-          )}
-        </button>
-
-        {/* Quick Turbo Speed Boost Toggle */}
-        <button
-          type="button"
-          onClick={onToggleTurbo}
-          className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold uppercase tracking-wide transition ${
-            settings.stepPreset === "fast" && settings.vaeType === "lightvae"
-              ? "border-[#FACC15] bg-[#FACC15]/15 text-[#FACC15]"
-              : "border-white/10 bg-[#0E0E11] text-zinc-400 hover:border-white/25 hover:text-zinc-200"
-          }`}
-          title="Toggle Turbo Speed Mode (2 steps + LightVAE + 576x320 for fastest FPS)"
-        >
-          <Zap className="h-3.5 w-3.5" />
-          <span>TURBO</span>
-        </button>
 
         <span className="hidden h-5 w-px bg-white/10 sm:block" />
 

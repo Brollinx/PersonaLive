@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { HeaderBar, type TopNavTab } from "./components/HeaderBar";
 import { ServerConnectModal } from "./components/ServerConnectModal";
 import {
@@ -9,21 +9,13 @@ import { VideoStage } from "./components/VideoStage";
 import { useScopeSession } from "./hooks/useScopeSession";
 import { normalizeBackendUrl } from "./lib/scopeApi";
 import {
-  buildEffectivePrompt,
   DEFAULT_PROMPT,
   DEFAULT_STUDIO_SETTINGS,
-  DEFAULT_STYLE_ID,
-  STYLE_PRESETS,
-  type SpeedPresetId,
   type StudioSettings,
-  type SubjectLock,
 } from "./types/scope";
 
-function getLoadSignature(s: StudioSettings): string {
-  return `${s.width}x${s.height}|${s.backgroundMode}|${s.vaeType}|${s.stepPreset}|${s.useRife}`;
-}
-
 const STORAGE_KEY_BACKEND = "personalive_backend_url";
+const STORAGE_KEY_PROMPT = "personalive_saved_prompt";
 
 function getInitialBackendUrl(): string {
   const params = new URLSearchParams(window.location.search);
@@ -55,15 +47,12 @@ export function App() {
   const [selectedCharacterId, setSelectedCharacterId] = useState<string | null>(
     null
   );
-  const [subjectLock, setSubjectLock] = useState<SubjectLock>("auto");
-  const [selectedStyleId, setSelectedStyleId] =
-    useState<string>(DEFAULT_STYLE_ID);
-  const [customPrompt, setCustomPrompt] = useState<string>(DEFAULT_PROMPT);
-
+  const [prompt, setPrompt] = useState<string>(
+    () => window.localStorage.getItem(STORAGE_KEY_PROMPT) || DEFAULT_PROMPT
+  );
   const [settings, setSettings] = useState<StudioSettings>(
     DEFAULT_STUDIO_SETTINGS
   );
-  const [activeLoadSig, setActiveLoadSig] = useState<string>("");
   const [toast, setToast] = useState<string | null>(null);
 
   const charactersRef = useRef<CharacterCardItem[]>([]);
@@ -71,6 +60,7 @@ export function App() {
     charactersRef.current = characters;
   }, [characters]);
 
+  // Revoke object URLs on unmount
   useEffect(() => {
     return () => {
       charactersRef.current.forEach((c) => URL.revokeObjectURL(c.previewUrl));
@@ -86,34 +76,13 @@ export function App() {
 
   const session = useScopeSession(backendUrl);
 
-  const activeStyle = useMemo(
-    () =>
-      STYLE_PRESETS.find((s) => s.id === selectedStyleId) ?? STYLE_PRESETS[0],
-    [selectedStyleId]
-  );
-
-  const effectivePrompt = useMemo(
-    () =>
-      buildEffectivePrompt(
-        subjectLock,
-        activeStyle.styleDirective,
-        customPrompt
-      ),
-    [subjectLock, activeStyle.styleDirective, customPrompt]
-  );
-
-  const needsReload =
-    session.phase === "live" &&
-    activeLoadSig !== "" &&
-    activeLoadSig !== getLoadSignature(settings);
-
   // Auto-open live webcam preview immediately on load (Delulu Standby viewfinder!)
   const cameraBootedRef = useRef(false);
   useEffect(() => {
     if (cameraBootedRef.current) return;
     cameraBootedRef.current = true;
     void session.startCamera().catch(() => {
-      // Browser may require a click if permissions weren't granted yet
+      // Browser may require a click if permissions weren't granted yet; Turn On Camera button handles fallback
     });
   }, [session.startCamera]);
 
@@ -138,6 +107,7 @@ export function App() {
 
   const triggerCharacterActivation = useCallback(
     async (item: CharacterCardItem) => {
+      // If already live -> swap immediately via WebRTC DataChannel
       if (session.phase === "live") {
         try {
           showToast(`Swapping to ${item.name}...`);
@@ -151,20 +121,21 @@ export function App() {
         return;
       }
 
+      // If GPU is online & ready -> immediately launch AI transformation so
+      // your webcam shrinks to the lower third and the AI output takes the main stage!
       if (
         session.phase === "idle" &&
         session.serverHealth.state === "online" &&
         backendUrl
       ) {
-        setActiveLoadSig(getLoadSignature(settings));
         void session.startLive({
           characterFile: item.file,
-          prompt: effectivePrompt,
+          prompt,
           settings,
         });
       }
     },
-    [session, backendUrl, effectivePrompt, settings, showToast]
+    [session, backendUrl, prompt, settings, showToast]
   );
 
   const handleAddCharacterFiles = useCallback(
@@ -212,60 +183,16 @@ export function App() {
     });
   }, []);
 
-  const pushPromptLive = useCallback(
-    (text: string, label = "Updated live") => {
-      if (session.phase !== "live") return;
+  const handleApplyPromptLive = useCallback(
+    (overrideText?: string) => {
+      const text = (overrideText ?? prompt).trim();
+      if (!text) return;
       const ok = session.sendLiveParams({
         prompts: [{ text, weight: 1 }],
       });
-      if (ok) showToast(label);
+      if (ok) showToast("Prompt updated live");
     },
-    [session, showToast]
-  );
-
-  const handleSubjectLockChange = useCallback(
-    (nextLock: SubjectLock) => {
-      setSubjectLock(nextLock);
-      setCustomPrompt("");
-      const nextPrompt = buildEffectivePrompt(
-        nextLock,
-        activeStyle.styleDirective,
-        ""
-      );
-      pushPromptLive(nextPrompt, `Identity Lock: ${nextLock.toUpperCase()}`);
-    },
-    [activeStyle.styleDirective, pushPromptLive]
-  );
-
-  const handleSelectStyle = useCallback(
-    (styleId: string) => {
-      setSelectedStyleId(styleId);
-      setCustomPrompt("");
-      const preset =
-        STYLE_PRESETS.find((s) => s.id === styleId) ?? STYLE_PRESETS[0];
-      const nextPrompt = buildEffectivePrompt(
-        subjectLock,
-        preset.styleDirective,
-        ""
-      );
-      pushPromptLive(nextPrompt, `Style: ${preset.label}`);
-    },
-    [subjectLock, pushPromptLive]
-  );
-
-  const handleApplyPromptLive = useCallback(
-    (overrideText?: string) => {
-      const text =
-        overrideText !== undefined
-          ? buildEffectivePrompt(
-              subjectLock,
-              activeStyle.styleDirective,
-              overrideText
-            )
-          : effectivePrompt;
-      pushPromptLive(text, "Prompt synced live");
-    },
-    [subjectLock, activeStyle.styleDirective, effectivePrompt, pushPromptLive]
+    [prompt, session, showToast]
   );
 
   const handleSettingsChange = useCallback(
@@ -287,58 +214,6 @@ export function App() {
     [session]
   );
 
-  const handleApplySpeedPreset = useCallback(
-    (preset: SpeedPresetId) => {
-      if (preset === "turbo") {
-        setSettings((prev) => ({
-          ...prev,
-          width: 576,
-          height: 320,
-          stepPreset: "fast",
-          vaeType: "lightvae",
-        }));
-        showToast("Turbo Speed Mode selected (576×320 · 2 Steps · LightVAE)");
-      } else if (preset === "balanced") {
-        setSettings((prev) => ({
-          ...prev,
-          width: 576,
-          height: 320,
-          stepPreset: "balanced",
-          vaeType: "wan",
-        }));
-        showToast("Balanced Mode selected (576×320 · 3 Steps · Full Wan)");
-      } else {
-        setSettings((prev) => ({
-          ...prev,
-          width: 640,
-          height: 384,
-          stepPreset: "sharp",
-          vaeType: "wan",
-        }));
-        showToast("Sharp HD Mode selected (640×384 · 4 Steps · Full Wan)");
-      }
-    },
-    [showToast]
-  );
-
-  const handleToggleTurbo = useCallback(() => {
-    const isTurbo =
-      settings.stepPreset === "fast" && settings.vaeType === "lightvae";
-    handleApplySpeedPreset(isTurbo ? "balanced" : "turbo");
-  }, [settings.stepPreset, settings.vaeType, handleApplySpeedPreset]);
-
-  const handleToggleBackgroundMode = useCallback(() => {
-    setSettings((prev) => {
-      const next = prev.backgroundMode === "picture" ? "room" : "picture";
-      showToast(
-        next === "room"
-          ? "Switched to My Room BG (faster direct RGB)"
-          : "Switched to Picture BG (full depth swap)"
-      );
-      return { ...prev, backgroundMode: next };
-    });
-  }, [showToast]);
-
   const handleResetCache = useCallback(() => {
     if (session.resetCache()) {
       showToast("AI temporal cache reset");
@@ -346,13 +221,17 @@ export function App() {
   }, [session, showToast]);
 
   const handleExecute = useCallback(() => {
-    setActiveLoadSig(getLoadSignature(settings));
     void session.startLive({
       characterFile: selectedCharacter?.file ?? null,
-      prompt: effectivePrompt,
+      prompt,
       settings,
     });
-  }, [session, selectedCharacter, effectivePrompt, settings]);
+  }, [session, selectedCharacter, prompt, settings]);
+
+  const handleSaveBookmark = useCallback(() => {
+    window.localStorage.setItem(STORAGE_KEY_PROMPT, prompt);
+    showToast("Saved prompt as default");
+  }, [prompt, showToast]);
 
   const handleTopTabChange = useCallback((tab: TopNavTab) => {
     setActiveTab(tab);
@@ -382,24 +261,18 @@ export function App() {
           serverHealth={session.serverHealth}
           characters={characters}
           selectedCharacterId={selectedCharacterId}
-          subjectLock={subjectLock}
-          selectedStyleId={selectedStyleId}
-          customPrompt={customPrompt}
-          effectivePrompt={effectivePrompt}
+          prompt={prompt}
           settings={settings}
-          needsReload={needsReload}
           onAddCharacterFiles={handleAddCharacterFiles}
           onSelectCharacter={handleSelectCharacter}
           onRemoveCharacter={handleRemoveCharacter}
-          onSubjectLockChange={handleSubjectLockChange}
-          onSelectStyle={handleSelectStyle}
-          onCustomPromptChange={setCustomPrompt}
+          onPromptChange={setPrompt}
           onSettingsChange={handleSettingsChange}
-          onApplySpeedPreset={handleApplySpeedPreset}
           onExecute={handleExecute}
           onStopLive={session.stopLive}
           onApplyPromptLive={handleApplyPromptLive}
           onResetCache={handleResetCache}
+          onSavePromptBookmark={handleSaveBookmark}
           onOpenServerModal={() => setServerModalOpen(true)}
         />
 
@@ -419,17 +292,13 @@ export function App() {
           isRecording={session.isRecording}
           recordingSeconds={session.recordingSeconds}
           sidebarCollapsed={sidebarCollapsed}
-          needsReload={needsReload}
           onToggleSidebar={() => setSidebarCollapsed((v) => !v)}
           onStartCamera={(id) => {
             void session.startCamera(id).catch(() => {});
           }}
-          onChangeResolution={(width, height) =>
-            handleSettingsChange({ width, height })
+          onChangeResolution={(size) =>
+            handleSettingsChange({ width: size, height: size })
           }
-          onToggleBackgroundMode={handleToggleBackgroundMode}
-          onToggleTurbo={handleToggleTurbo}
-          onReloadLive={handleExecute}
           onTogglePause={session.togglePause}
           onResetCache={handleResetCache}
           onToggleRecording={session.toggleRecording}

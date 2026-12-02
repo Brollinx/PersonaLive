@@ -200,11 +200,8 @@ export async function sendIceCandidates(
 }
 
 /**
- * Builds the hidden Daydream Scope workflow graph & load request:
- * - backgroundMode === "picture":
- *     Camera -> video-depth-anything -> longlive (vace_input_frames + ref_image) -> [rife] -> Sink
- * - backgroundMode === "room" (faster + preserves your real room & lighting):
- *     Camera -> longlive (video + VACE ref_image) -> [rife] -> Sink
+ * Builds the hidden Daydream Scope workflow graph & load request matching:
+ * Camera (input) -> video-depth-anything -> longlive (+ VACE ref image) -> [optional rife] -> Sink (output)
  */
 export function buildCharacterWorkflowPayloads(
   settings: StudioSettings,
@@ -216,13 +213,10 @@ export function buildCharacterWorkflowPayloads(
   initialParameters: Record<string, unknown>;
 } {
   const steps = STEP_PRESET_VALUES[settings.stepPreset];
-  const useDepth = settings.backgroundMode === "picture";
 
-  const requiredPipelines: string[] = [
-    ...(useDepth ? ["video-depth-anything"] : []),
-    "longlive",
-    ...(settings.useRife ? ["rife"] : []),
-  ];
+  const requiredPipelines = settings.useRife
+    ? ["video-depth-anything", "longlive", "rife"]
+    : ["video-depth-anything", "longlive"];
 
   const longliveLoadParams: Record<string, unknown> = {
     width: settings.width,
@@ -239,15 +233,11 @@ export function buildCharacterWorkflowPayloads(
 
   const loadRequest: PipelineLoadRequest = {
     pipelines: [
-      ...(useDepth
-        ? [
-            {
-              node_id: "video-depth-anything",
-              pipeline_id: "video-depth-anything",
-              load_params: {},
-            },
-          ]
-        : []),
+      {
+        node_id: "video-depth-anything",
+        pipeline_id: "video-depth-anything",
+        load_params: {},
+      },
       {
         node_id: "longlive",
         pipeline_id: "longlive",
@@ -274,15 +264,11 @@ export function buildCharacterWorkflowPayloads(
         source_name: null,
         source_flip_vertical: false,
       },
-      ...(useDepth
-        ? [
-            {
-              id: "video-depth-anything",
-              type: "pipeline" as const,
-              pipeline_id: "video-depth-anything",
-            },
-          ]
-        : []),
+      {
+        id: "video-depth-anything",
+        type: "pipeline",
+        pipeline_id: "video-depth-anything",
+      },
       {
         id: "longlive",
         type: "pipeline",
@@ -303,32 +289,20 @@ export function buildCharacterWorkflowPayloads(
       },
     ],
     edges: [
-      ...(useDepth
-        ? [
-            {
-              from: "input",
-              from_port: "video",
-              to_node: "video-depth-anything",
-              to_port: "video",
-              kind: "stream" as const,
-            },
-            {
-              from: "video-depth-anything",
-              from_port: "video",
-              to_node: "longlive",
-              to_port: "vace_input_frames",
-              kind: "stream" as const,
-            },
-          ]
-        : [
-            {
-              from: "input",
-              from_port: "video",
-              to_node: "longlive",
-              to_port: "video",
-              kind: "stream" as const,
-            },
-          ]),
+      {
+        from: "input",
+        from_port: "video",
+        to_node: "video-depth-anything",
+        to_port: "video",
+        kind: "stream",
+      },
+      {
+        from: "video-depth-anything",
+        from_port: "video",
+        to_node: "longlive",
+        to_port: "vace_input_frames",
+        kind: "stream",
+      },
       ...(settings.useRife
         ? [
             {
@@ -369,7 +343,7 @@ export function buildCharacterWorkflowPayloads(
     manage_cache: false,
     kv_cache_attention_bias: settings.kvCacheAttentionBias,
     vace_enabled: true,
-    vace_use_input_video: useDepth,
+    vace_use_input_video: true,
     vace_context_scale: settings.vaceContextScale,
     ...(uploadedRefImagePath ? { vace_ref_images: [uploadedRefImagePath] } : {}),
     graph,
