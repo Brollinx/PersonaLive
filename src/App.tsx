@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { HeaderBar, type TopNavTab } from "./components/HeaderBar";
 import { ServerConnectModal } from "./components/ServerConnectModal";
 import {
@@ -9,10 +9,14 @@ import { VideoStage } from "./components/VideoStage";
 import { useScopeSession } from "./hooks/useScopeSession";
 import { normalizeBackendUrl } from "./lib/scopeApi";
 import {
+  buildEffectivePrompt,
   DEFAULT_PROMPT,
   DEFAULT_STUDIO_SETTINGS,
+  DEFAULT_STYLE_ID,
+  STYLE_PRESETS,
   type SpeedPresetId,
   type StudioSettings,
+  type SubjectLock,
 } from "./types/scope";
 
 function getLoadSignature(s: StudioSettings): string {
@@ -20,7 +24,6 @@ function getLoadSignature(s: StudioSettings): string {
 }
 
 const STORAGE_KEY_BACKEND = "personalive_backend_url";
-const STORAGE_KEY_PROMPT = "personalive_saved_prompt";
 
 function getInitialBackendUrl(): string {
   const params = new URLSearchParams(window.location.search);
@@ -52,9 +55,11 @@ export function App() {
   const [selectedCharacterId, setSelectedCharacterId] = useState<string | null>(
     null
   );
-  const [prompt, setPrompt] = useState<string>(
-    () => window.localStorage.getItem(STORAGE_KEY_PROMPT) || DEFAULT_PROMPT
-  );
+  const [subjectLock, setSubjectLock] = useState<SubjectLock>("auto");
+  const [selectedStyleId, setSelectedStyleId] =
+    useState<string>(DEFAULT_STYLE_ID);
+  const [customPrompt, setCustomPrompt] = useState<string>(DEFAULT_PROMPT);
+
   const [settings, setSettings] = useState<StudioSettings>(
     DEFAULT_STUDIO_SETTINGS
   );
@@ -66,7 +71,6 @@ export function App() {
     charactersRef.current = characters;
   }, [characters]);
 
-  // Revoke object URLs on unmount
   useEffect(() => {
     return () => {
       charactersRef.current.forEach((c) => URL.revokeObjectURL(c.previewUrl));
@@ -82,6 +86,22 @@ export function App() {
 
   const session = useScopeSession(backendUrl);
 
+  const activeStyle = useMemo(
+    () =>
+      STYLE_PRESETS.find((s) => s.id === selectedStyleId) ?? STYLE_PRESETS[0],
+    [selectedStyleId]
+  );
+
+  const effectivePrompt = useMemo(
+    () =>
+      buildEffectivePrompt(
+        subjectLock,
+        activeStyle.styleDirective,
+        customPrompt
+      ),
+    [subjectLock, activeStyle.styleDirective, customPrompt]
+  );
+
   const needsReload =
     session.phase === "live" &&
     activeLoadSig !== "" &&
@@ -93,7 +113,7 @@ export function App() {
     if (cameraBootedRef.current) return;
     cameraBootedRef.current = true;
     void session.startCamera().catch(() => {
-      // Browser may require a click if permissions weren't granted yet; Turn On Camera button handles fallback
+      // Browser may require a click if permissions weren't granted yet
     });
   }, [session.startCamera]);
 
@@ -118,7 +138,6 @@ export function App() {
 
   const triggerCharacterActivation = useCallback(
     async (item: CharacterCardItem) => {
-      // If already live -> swap immediately via WebRTC DataChannel
       if (session.phase === "live") {
         try {
           showToast(`Swapping to ${item.name}...`);
@@ -132,8 +151,6 @@ export function App() {
         return;
       }
 
-      // If GPU is online & ready -> immediately launch AI transformation so
-      // your webcam shrinks to the lower third and the AI output takes the main stage!
       if (
         session.phase === "idle" &&
         session.serverHealth.state === "online" &&
@@ -142,12 +159,12 @@ export function App() {
         setActiveLoadSig(getLoadSignature(settings));
         void session.startLive({
           characterFile: item.file,
-          prompt,
+          prompt: effectivePrompt,
           settings,
         });
       }
     },
-    [session, backendUrl, prompt, settings, showToast]
+    [session, backendUrl, effectivePrompt, settings, showToast]
   );
 
   const handleAddCharacterFiles = useCallback(
@@ -195,16 +212,60 @@ export function App() {
     });
   }, []);
 
-  const handleApplyPromptLive = useCallback(
-    (overrideText?: string) => {
-      const text = (overrideText ?? prompt).trim();
-      if (!text) return;
+  const pushPromptLive = useCallback(
+    (text: string, label = "Updated live") => {
+      if (session.phase !== "live") return;
       const ok = session.sendLiveParams({
         prompts: [{ text, weight: 1 }],
       });
-      if (ok) showToast("Prompt updated live");
+      if (ok) showToast(label);
     },
-    [prompt, session, showToast]
+    [session, showToast]
+  );
+
+  const handleSubjectLockChange = useCallback(
+    (nextLock: SubjectLock) => {
+      setSubjectLock(nextLock);
+      setCustomPrompt("");
+      const nextPrompt = buildEffectivePrompt(
+        nextLock,
+        activeStyle.styleDirective,
+        ""
+      );
+      pushPromptLive(nextPrompt, `Identity Lock: ${nextLock.toUpperCase()}`);
+    },
+    [activeStyle.styleDirective, pushPromptLive]
+  );
+
+  const handleSelectStyle = useCallback(
+    (styleId: string) => {
+      setSelectedStyleId(styleId);
+      setCustomPrompt("");
+      const preset =
+        STYLE_PRESETS.find((s) => s.id === styleId) ?? STYLE_PRESETS[0];
+      const nextPrompt = buildEffectivePrompt(
+        subjectLock,
+        preset.styleDirective,
+        ""
+      );
+      pushPromptLive(nextPrompt, `Style: ${preset.label}`);
+    },
+    [subjectLock, pushPromptLive]
+  );
+
+  const handleApplyPromptLive = useCallback(
+    (overrideText?: string) => {
+      const text =
+        overrideText !== undefined
+          ? buildEffectivePrompt(
+              subjectLock,
+              activeStyle.styleDirective,
+              overrideText
+            )
+          : effectivePrompt;
+      pushPromptLive(text, "Prompt synced live");
+    },
+    [subjectLock, activeStyle.styleDirective, effectivePrompt, pushPromptLive]
   );
 
   const handleSettingsChange = useCallback(
@@ -288,15 +349,10 @@ export function App() {
     setActiveLoadSig(getLoadSignature(settings));
     void session.startLive({
       characterFile: selectedCharacter?.file ?? null,
-      prompt,
+      prompt: effectivePrompt,
       settings,
     });
-  }, [session, selectedCharacter, prompt, settings]);
-
-  const handleSaveBookmark = useCallback(() => {
-    window.localStorage.setItem(STORAGE_KEY_PROMPT, prompt);
-    showToast("Saved prompt as default");
-  }, [prompt, showToast]);
+  }, [session, selectedCharacter, effectivePrompt, settings]);
 
   const handleTopTabChange = useCallback((tab: TopNavTab) => {
     setActiveTab(tab);
@@ -326,20 +382,24 @@ export function App() {
           serverHealth={session.serverHealth}
           characters={characters}
           selectedCharacterId={selectedCharacterId}
-          prompt={prompt}
+          subjectLock={subjectLock}
+          selectedStyleId={selectedStyleId}
+          customPrompt={customPrompt}
+          effectivePrompt={effectivePrompt}
           settings={settings}
           needsReload={needsReload}
           onAddCharacterFiles={handleAddCharacterFiles}
           onSelectCharacter={handleSelectCharacter}
           onRemoveCharacter={handleRemoveCharacter}
-          onPromptChange={setPrompt}
+          onSubjectLockChange={handleSubjectLockChange}
+          onSelectStyle={handleSelectStyle}
+          onCustomPromptChange={setCustomPrompt}
           onSettingsChange={handleSettingsChange}
           onApplySpeedPreset={handleApplySpeedPreset}
           onExecute={handleExecute}
           onStopLive={session.stopLive}
           onApplyPromptLive={handleApplyPromptLive}
           onResetCache={handleResetCache}
-          onSavePromptBookmark={handleSaveBookmark}
           onOpenServerModal={() => setServerModalOpen(true)}
         />
 

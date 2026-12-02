@@ -1,15 +1,18 @@
 import {
-  Bookmark,
   Check,
+  ChevronDown,
   ChevronLeft,
+  ChevronUp,
   Home,
   Image as ImageIcon,
   ImagePlus,
   Loader2,
+  MessageSquareText,
   Plus,
   RefreshCw,
   RotateCcw,
   Send,
+  ShieldCheck,
   Sliders,
   Sparkles,
   Square,
@@ -26,9 +29,14 @@ import type {
   SpeedPresetId,
   StepPreset,
   StudioSettings,
+  SubjectLock,
   VaeOption,
 } from "../types/scope";
-import { RESOLUTION_PRESETS, STYLE_PRESETS } from "../types/scope";
+import {
+  RESOLUTION_PRESETS,
+  STYLE_PRESETS,
+  SUBJECT_LOCK_OPTIONS,
+} from "../types/scope";
 
 export interface CharacterCardItem {
   id: string;
@@ -46,20 +54,24 @@ interface StudioSidebarProps {
   serverHealth: ServerHealthInfo;
   characters: CharacterCardItem[];
   selectedCharacterId: string | null;
-  prompt: string;
+  subjectLock: SubjectLock;
+  selectedStyleId: string;
+  customPrompt: string;
+  effectivePrompt: string;
   settings: StudioSettings;
   needsReload: boolean;
   onAddCharacterFiles: (files: FileList | File[]) => void;
   onSelectCharacter: (id: string) => void;
   onRemoveCharacter: (id: string) => void;
-  onPromptChange: (value: string) => void;
+  onSubjectLockChange: (lock: SubjectLock) => void;
+  onSelectStyle: (styleId: string) => void;
+  onCustomPromptChange: (value: string) => void;
   onSettingsChange: (patch: Partial<StudioSettings>, liveSend?: boolean) => void;
   onApplySpeedPreset: (preset: SpeedPresetId) => void;
   onExecute: () => void;
   onStopLive: () => void;
-  onApplyPromptLive: (value?: string) => void;
+  onApplyPromptLive: (overrideText?: string) => void;
   onResetCache: () => void;
-  onSavePromptBookmark: () => void;
   onOpenServerModal: () => void;
 }
 
@@ -70,25 +82,30 @@ export function StudioSidebar({
   serverHealth,
   characters,
   selectedCharacterId,
-  prompt,
+  subjectLock,
+  selectedStyleId,
+  customPrompt,
+  effectivePrompt,
   settings,
   needsReload,
   onAddCharacterFiles,
   onSelectCharacter,
   onRemoveCharacter,
-  onPromptChange,
+  onSubjectLockChange,
+  onSelectStyle,
+  onCustomPromptChange,
   onSettingsChange,
   onApplySpeedPreset,
   onExecute,
   onStopLive,
   onApplyPromptLive,
   onResetCache,
-  onSavePromptBookmark,
   onOpenServerModal,
 }: StudioSidebarProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [activeTab, setActiveTab] = useState<LibraryTab>("characters");
   const [isDragging, setIsDragging] = useState(false);
+  const [showCustomPrompt, setShowCustomPrompt] = useState(false);
 
   if (collapsed) return null;
 
@@ -109,7 +126,6 @@ export function StudioSidebar({
       return;
     }
     if (isLive) {
-      // When already live, Execute pushes the current prompt live!
       onApplyPromptLive();
       return;
     }
@@ -137,8 +153,8 @@ export function StudioSidebar({
         }}
       />
 
-      {/* === TOP COMPOSER (Matches Delulu: Collapse Row + Prompt Box + Square Photo Picker + EXECUTE Bar) === */}
-      <div className="border-b border-white/[0.08] px-4 pb-4 pt-2.5">
+      {/* === TOP COMPOSER: Zero-Prompt-Clutter Reference Lock + Execute + BG Switch === */}
+      <div className="border-b border-white/[0.08] px-4 pb-3.5 pt-2.5">
         <div className="mb-2 hidden items-center justify-between lg:flex">
           <span className="text-[10px] font-bold uppercase tracking-widest text-zinc-500">
             Studio Controls
@@ -153,23 +169,9 @@ export function StudioSidebar({
           </button>
         </div>
 
-        <div className="flex items-stretch gap-2.5">
-          {/* Prompt Box */}
-          <textarea
-            rows={3}
-            value={prompt}
-            onChange={(e) => onPromptChange(e.target.value)}
-            onKeyDown={(e) => {
-              if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                e.preventDefault();
-                handlePrimaryExecute();
-              }
-            }}
-            placeholder="Enter custom prompt..."
-            className="min-h-[82px] flex-1 resize-none rounded-xl border border-white/15 bg-[#0E0E11] px-3.5 py-2.5 text-xs leading-relaxed text-white placeholder-zinc-500 outline-none transition focus:border-[#F472D0]"
-          />
-
-          {/* Square Character Photo Picker Tile */}
+        {/* Active Reference Photo + 1-Tap Identity Lock Pills */}
+        <div className="flex items-stretch gap-3">
+          {/* Square Character Photo Tile */}
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
@@ -185,7 +187,7 @@ export function StudioSidebar({
                 onAddCharacterFiles(e.dataTransfer.files);
               }
             }}
-            className={`group relative flex w-[82px] shrink-0 flex-col items-center justify-center overflow-hidden rounded-xl border transition ${
+            className={`group relative flex h-[78px] w-[78px] shrink-0 flex-col items-center justify-center overflow-hidden rounded-xl border transition ${
               isDragging
                 ? "border-[#F472D0] bg-[#F472D0]/15"
                 : selectedChar
@@ -214,19 +216,44 @@ export function StudioSidebar({
               </div>
             )}
           </button>
+
+          {/* Identity Lock Selector (Auto / Woman / Man / Stylized) — Zero Prompt Typing! */}
+          <div className="flex flex-1 flex-col justify-between rounded-xl border border-white/10 bg-[#0E0E11] p-2.5">
+            <div className="flex items-center justify-between">
+              <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-zinc-300">
+                <ShieldCheck className="h-3.5 w-3.5 text-[#F472D0]" />
+                Identity Lock
+              </span>
+              <span className="text-[10px] text-zinc-500">
+                {customPrompt.trim() ? "Custom" : "Auto-Prompt"}
+              </span>
+            </div>
+
+            <div className="mt-1.5 grid grid-cols-4 gap-1">
+              {SUBJECT_LOCK_OPTIONS.map((opt) => {
+                const active = !customPrompt.trim() && subjectLock === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onSubjectLockChange(opt.id)}
+                    title={opt.hint}
+                    className={`rounded-lg py-1.5 text-[10px] font-bold transition ${
+                      active
+                        ? "bg-[#F472D0] text-[#0E0E11]"
+                        : "bg-[#18181F] text-zinc-400 hover:text-zinc-100"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
 
-        {/* Bookmark + EXECUTE / STOP Action Row */}
+        {/* EXECUTE / STOP Action Row */}
         <div className="mt-2.5 flex items-center gap-2">
-          <button
-            type="button"
-            onClick={onSavePromptBookmark}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-[#0E0E11] text-zinc-400 transition hover:border-[#F472D0]/60 hover:text-[#F472D0]"
-            title="Bookmark current prompt"
-          >
-            <Bookmark className="h-4 w-4" />
-          </button>
-
           <button
             type="button"
             onClick={handlePrimaryExecute}
@@ -246,7 +273,7 @@ export function StudioSidebar({
             ) : isLive ? (
               <>
                 <Send className="h-3.5 w-3.5" />
-                <span>UPDATE LIVE</span>
+                <span>SYNC LIVE</span>
               </>
             ) : serverHealth.state === "unconfigured" ? (
               <>
@@ -275,7 +302,7 @@ export function StudioSidebar({
         </div>
 
         {/* Switchable Background Mode Bar: Picture BG vs My Room BG */}
-        <div className="mt-3 grid grid-cols-2 gap-1.5 rounded-xl border border-white/10 bg-[#0E0E11] p-1">
+        <div className="mt-2.5 grid grid-cols-2 gap-1.5 rounded-xl border border-white/10 bg-[#0E0E11] p-1">
           {(
             [
               {
@@ -324,10 +351,79 @@ export function StudioSidebar({
             <span>Apply Mode / Speed &amp; Reload</span>
           </button>
         )}
+
+        {/* Collapsible Optional Custom Prompt (Hidden by default so users never have to type prompts!) */}
+        <div className="mt-2.5">
+          <button
+            type="button"
+            onClick={() => setShowCustomPrompt((v) => !v)}
+            className="flex w-full items-center justify-between rounded-lg px-1.5 py-1 text-[11px] font-semibold text-zinc-400 transition hover:text-zinc-200"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <MessageSquareText className="h-3.5 w-3.5 text-zinc-500" />
+              <span>Custom Prompt (Optional)</span>
+              {customPrompt.trim() && (
+                <span className="rounded bg-[#F472D0]/20 px-1.5 py-0.5 text-[9px] font-bold uppercase text-[#F472D0]">
+                  Override
+                </span>
+              )}
+            </span>
+            {showCustomPrompt ? (
+              <ChevronUp className="h-3.5 w-3.5" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5" />
+            )}
+          </button>
+
+          {showCustomPrompt && (
+            <div className="mt-1.5 space-y-2 rounded-xl border border-white/10 bg-[#0E0E11] p-2.5">
+              <textarea
+                rows={3}
+                value={customPrompt}
+                onChange={(e) => onCustomPromptChange(e.target.value)}
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && isLive) {
+                    e.preventDefault();
+                    onApplyPromptLive();
+                  }
+                }}
+                placeholder="Leave blank to use automatic reference-lock prompt..."
+                className="w-full resize-none rounded-lg border border-white/10 bg-[#141418] px-2.5 py-2 text-xs leading-relaxed text-white placeholder-zinc-500 outline-none focus:border-[#F472D0]"
+              />
+              <div className="flex items-center justify-between gap-2 text-[10px]">
+                {customPrompt.trim() ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onCustomPromptChange("");
+                      if (isLive) onApplyPromptLive("");
+                    }}
+                    className="font-semibold text-zinc-400 hover:text-[#F472D0]"
+                  >
+                    Reset to Auto-Prompt
+                  </button>
+                ) : (
+                  <span className="truncate text-zinc-500" title={effectivePrompt}>
+                    Auto active: {effectivePrompt}
+                  </span>
+                )}
+                {isLive && (
+                  <button
+                    type="button"
+                    onClick={() => onApplyPromptLive()}
+                    className="shrink-0 rounded-md bg-[#F472D0] px-2.5 py-1 font-bold uppercase text-[#0E0E11] hover:brightness-110"
+                  >
+                    Apply
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* === CATEGORY PILL TABS (Exact Delulu pill bar with pink active tab!) === */}
-      <div className="px-4 pt-4">
+      <div className="px-4 pt-3.5">
         <div className="grid grid-cols-3 rounded-full border border-white/15 bg-[#0E0E11] p-1">
           <button
             type="button"
@@ -375,7 +471,7 @@ export function StudioSidebar({
 
       {/* === TAB BODY === */}
       <div className="flex-1 overflow-y-auto p-4">
-        {/* TAB 1: CHARACTER FACE CARDS (2-column visual photo cards like Delulu!) */}
+        {/* TAB 1: CHARACTER FACE CARDS */}
         {activeTab === "characters" && (
           <div className="space-y-3">
             <div className="flex items-center justify-between text-[11px] text-zinc-400">
@@ -476,28 +572,27 @@ export function StudioSidebar({
 
             {characters.length === 0 && (
               <p className="rounded-xl border border-white/[0.06] bg-[#0E0E11] p-3 text-[11px] leading-relaxed text-zinc-400">
-                Upload one or more portrait photos here. As soon as you click{" "}
-                <strong className="text-white">EXECUTE</strong> (or click a face
-                while live), your webcam moves cleanly to the lower-third corner
-                and the AI character fills the main screen.
+                Upload a portrait photo (or transparent cutout PNG) — no prompt
+                typing needed. Pick <strong className="text-white">Auto</strong>
+                , <strong className="text-white">Woman</strong>, or{" "}
+                <strong className="text-white">Man</strong> above if you want
+                extra-strict gender lock, then hit{" "}
+                <strong className="text-white">EXECUTE</strong>.
               </p>
             )}
           </div>
         )}
 
-        {/* TAB 2: VISUAL STYLE CARDS */}
+        {/* TAB 2: VISUAL STYLE CARDS (Automatically combined with Identity Lock!) */}
         {activeTab === "styles" && (
           <div className="grid grid-cols-2 gap-2.5">
             {STYLE_PRESETS.map((preset) => {
-              const active = prompt.trim() === preset.prompt.trim();
+              const active = !customPrompt.trim() && selectedStyleId === preset.id;
               return (
                 <button
                   key={preset.id}
                   type="button"
-                  onClick={() => {
-                    onPromptChange(preset.prompt);
-                    if (isLive) onApplyPromptLive(preset.prompt);
-                  }}
+                  onClick={() => onSelectStyle(preset.id)}
                   className={`flex flex-col items-start justify-between rounded-xl border p-3 text-left transition ${
                     active
                       ? "border-[#F472D0] bg-[#F472D0]/15 text-white"
@@ -518,7 +613,7 @@ export function StudioSidebar({
                   </div>
                   <p className="mt-2.5 text-xs font-bold">{preset.label}</p>
                   <p className="mt-1 line-clamp-2 text-[10px] leading-snug text-zinc-400">
-                    {preset.prompt}
+                    {preset.description}
                   </p>
                 </button>
               );
